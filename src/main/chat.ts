@@ -8,7 +8,7 @@ import { listSkills, readSkillByName } from './skills'
 import { resolveProgram } from './agent-program'
 import { localAgentId, planLocalAgentCall } from '../shared/agents'
 import { runArgv, runCommand } from './shell'
-import { readKey, readState, sessionsDir } from './store'
+import { readKey, readState, sessionsDir, userDataDir } from './store'
 import { compactByBudget, contextBudget } from '../shared/compact'
 import {
   commandConfirmAction,
@@ -18,12 +18,63 @@ import {
   type KernelResult,
   type PatchLine
 } from '../shared/kernel'
-import { modelTranscript, type SessionEvent, type TaggedMessage, type TranscriptMessage } from '../shared/session'
+import {
+  classifyTask,
+  debugFixedText,
+  debugOpenText,
+  modeSwitchNote,
+  parseTaskSpecs,
+  rejectionFor,
+  stepDebug,
+  toolsFor,
+  type DebugPhase,
+  type PlanAction,
+  type SessionMode,
+  type TaskSpec,
+  type TaskStatus
+} from '../shared/mode'
+import {
+  applyUserText,
+  debugPhaseOf,
+  modeOf,
+  modelTranscript,
+  planLeadEvents,
+  planOf,
+  planUserText,
+  tasksOf,
+  type SessionEvent,
+  type TaggedMessage,
+  type TranscriptMessage
+} from '../shared/session'
 import { scrubText, scrubValue } from '../shared/scrub'
+import { claim, hasRun, release, stopTask, stopTree, trackAbort, turnSlots, watchInstead } from './runs'
+import {
+  addWorktree,
+  branchName,
+  commitWorktreeFile,
+  isGitWorkTree,
+  notRepoApartMessage,
+  notRepoMessage,
+  removeWorktree,
+  worktreeDestination,
+  worktreeFiles,
+  worktreeStat,
+  type WorktreeFile
+} from './worktree'
 
 type Emit = (event: KernelEvent) => void
 type ToolCall = { id: string; name: string; arguments: string }
-type PendingSend = { postId: string; turnId: string; userTurnId: string; text: string }
+type PendingSend = { postId: string; turnId: string; userTurnId: string; text: string; mode?: SessionMode }
+type TurnOptions = {
+  parentId?: string
+  workspace?: string
+  directWrite?: boolean
+  child?: boolean
+  surfacePostId?: string
+  taskId?: string
+  taskTitle?: string
+  planText?: string
+}
 type Held = { kind: 'edit' | 'write' | 'command' | 'agent'; id: string; callId: string }
 type Session = { file: string; workspace: string; messages: TaggedMessage[] }
 type SkillRoot = { path: string; source: 'workspace' | 'directory' }
@@ -36,9 +87,7 @@ const commands = new Map<string, { root: string; command: string; phrases: strin
 const agentCalls = new Map<string, { root: string; file: string; args: string[]; env?: Record<string, string> }>()
 const queue: PendingSend[] = []
 
-let running = false
-let activePostId: string | null = null
-let abortController: AbortController | null = null
+const imports = new Map<string, { root: string; file: WorktreeFile }>()
 
 const tools = [
   {
@@ -151,19 +200,43 @@ const tools = [
         required: ['name']
       }
     }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'propose_tasks',
+      description:
+        'Record tasks for parallel work. This does not write files or start commands. Each task has an id, a title, and after: task ids that must finish first. Independent tasks use an empty after list.',
+      parameters: {
+        type: 'object',
+        properties: {
+          tasks: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string' },
+                title: { type: 'string' },
+                after: { type: 'array', items: { type: 'string' } }
+              },
+              required: ['id', 'title']
+            }
+          }
+        },
+        required: ['tasks']
+      }
+    }
   }
 ]
 
-export function isRunning(): boolean {
-  return running
-}
+export { isRunning } from './runs'
 
 export function resetSessions(): void {
   sessions.clear()
 }
 
-export function stopRun(): void {
-  abortController?.abort()
+export function stopRun(postId?: string): void {
+  stopTree(postId)
 }
 
 export function resolveProposal(proposalId: string, accept: boolean): boolean {
@@ -173,21 +246,20 @@ export function resolveProposal(proposalId: string, accept: boolean): boolean {
   return true
 }
 
-export async function runTurn(
-  input: { postId: string; turnId: string; userTurnId: string; text: string },
-  emit: Emit
-): Promise<KernelResult> {
-  if (running) {
-    if (activePostId === input.postId) {
-      queue.push(input)
-      return { ok: true, queued: true }
-    }
-    return { ok: false, message: '上一次还没结束。' }
-  }
+function schemasFor(names: readonly string[]) {
+  const allow = new Set(names)
+  return tools.filter((tool) => allow.has(tool.function.name))
+}
 
+export async function runTurn(
+  input: { postId: string; turnId: string; userTurnId: string; text: string; mode?: SessionMode },
+  emit: Emit,
+  options?: TurnOptions
+): Promise<KernelResult> {
   const state = readState()
   const key = readKey() ?? ''
-  if (!state.workspace) {
+  const workspace = options?.workspace ?? state.workspace
+  if (!workspace) {
     emit({ type: 'error', postId: input.postId, turnId: input.turnId, message: '先选一个文件夹。' })
     return { ok: false, message: '先选一个文件夹。' }
   }
@@ -201,19 +273,23 @@ export async function runTurn(
     return { ok: false, message: '接口地址无效。' }
   }
 
-  running = true
-  activePostId = input.postId
-  const controller = new AbortController()
-  abortController = controller
+  const claimed = claim(input.postId, options?.parentId ?? null, 'turn', options?.taskId)
+  if (!claimed.ok) return { ok: false, message: claimed.message }
+  if (claimed.queued) {
+    queue.push(input)
+    return { ok: true, queued: true }
+  }
+  const controller = claimed.controller
   const signal = controller.signal
   let turnId = input.turnId
   let userTurnId = input.userTurnId
   let note: (event: SessionEvent) => void = () => {}
+  let live: Emit = emit
   let flushPending: (message: string) => void = () => {}
   let didStop = false
 
   try {
-    const session = openSession(input.postId, state.workspace, input.text, key)
+    const session = openSession(input.postId, workspace, input.text, key, options?.parentId)
     if (!session) {
       const message = '会话没有写入磁盘。'
       emit({ type: 'error', postId: input.postId, turnId, message })
@@ -252,14 +328,14 @@ export async function runTurn(
     flushPending = (message: string) => {
       for (const item of takeQueue()) {
         pushUser(item.userTurnId, item.text)
-        emit({ type: 'error', postId: input.postId, turnId: item.turnId, message })
+        live({ type: 'error', postId: input.postId, turnId: item.turnId, message })
         note({ type: 'error', turnId: item.turnId, message })
       }
     }
     const noteStop = () => {
       if (didStop) return
       didStop = true
-      emit({ type: 'error', postId: input.postId, turnId, message: '已停止。' })
+      live({ type: 'error', postId: input.postId, turnId, message: '已停止。' })
       note({ type: 'error', turnId, message: '已停止。' })
       flushPending('已停止。')
     }
@@ -268,12 +344,97 @@ export async function runTurn(
       userTurnId = item.userTurnId
       pushUser(item.userTurnId, item.text)
     }
+    if (options?.surfacePostId) {
+      const surfacePostId = options.surfacePostId
+      const parentSession = sessions.get(surfacePostId)
+      const writeNote = note
+      note = (event) => {
+        writeNote(event)
+        if (!parentSession) return
+        if (
+          event.type === 'command' ||
+          event.type === 'command-resolved' ||
+          event.type === 'proposal' ||
+          event.type === 'proposal-resolved' ||
+          event.type === 'error'
+        ) {
+          appendEvent(parentSession.file, event, key)
+        }
+      }
+      live = (event) => {
+        if (
+          event.type === 'delta' ||
+          event.type === 'usage' ||
+          event.type === 'tool' ||
+          event.type === 'summary' ||
+          event.type === 'mode' ||
+          event.type === 'debug' ||
+          event.type === 'plan' ||
+          event.type === 'plan-resolved' ||
+          event.type === 'tasks' ||
+          event.type === 'task'
+        ) {
+          emit(event)
+          return
+        }
+        if ('postId' in event) {
+          emit({ ...event, postId: surfacePostId } as KernelEvent)
+          return
+        }
+        emit(event)
+      }
+    }
+    let mode: SessionMode = 'agent'
+    let phase: DebugPhase | null = null
+    let recorded: TaskSpec[] | null = null
+    let fromMultitask = false
+    const publishMode = (next: SessionMode) => {
+      mode = next
+      const at = new Date().toISOString()
+      note({ type: 'mode', mode: next, at })
+      live({ type: 'mode', postId: input.postId, mode: next })
+    }
+    const publishPhase = (next: DebugPhase) => {
+      phase = next
+      note({ type: 'debug', phase: next })
+      live({ type: 'debug', postId: input.postId, phase: next })
+    }
+    const syncPolicy = (requested?: SessionMode) => {
+      const events = readEvents(session.file)
+      if (options?.child) {
+        mode = 'agent'
+        phase = null
+        if (!events.some((event) => event.type === 'mode')) publishMode('agent')
+        return
+      }
+      const stored = modeOf(events)
+      const hasMode = events.some((event) => event.type === 'mode')
+      if (!hasMode) publishMode(requested ?? 'agent')
+      else if (requested && requested !== stored) publishMode(requested)
+      else mode = stored
+      const savedPhase = debugPhaseOf(readEvents(session.file))
+      phase = mode === 'debug' ? savedPhase : null
+      if (mode === 'debug' && savedPhase === null) publishPhase('investigate')
+      if (mode === 'debug' && phase) {
+        const stepped = stepDebug(phase, { kind: 'user' })
+        if (stepped.phase !== phase) publishPhase(stepped.phase)
+      }
+    }
     const loadContext = () => {
       const roots = skillRoots(session.workspace, state.skillDir)
       return {
         roots,
         system: scrubText(
-          buildSystemPrompt({ workspace: session.workspace, rules: readRules(session.workspace), skills: listSkills(roots) }),
+          buildSystemPrompt({
+            workspace: session.workspace,
+            rules: readRules(session.workspace),
+            skills: listSkills(roots),
+            mode,
+            phase,
+            child: options?.child,
+            taskTitle: options?.taskTitle,
+            planText: options?.planText
+          }),
           key
         )
       }
@@ -289,150 +450,210 @@ export async function runTurn(
       const text = scrubText(result.summary, key)
       const keepTurnIds = [...new Set([...result.messages.map((item) => item.turnId), keepUser, keepReply])]
       note({ type: 'summary', summaryId, text, keepTurnIds })
-      emit({ type: 'summary', postId: input.postId, summaryId, text, keepTurnIds })
+      live({ type: 'summary', postId: input.postId, summaryId, text, keepTurnIds })
       session.messages = [{ turnId: summaryId, message: { role: 'user', content: text } }, ...result.messages]
     }
 
-    pushUser(userTurnId, input.text)
-    let context = loadContext()
-    let steps = 0
-    while (!signal.aborted) {
-      const stepTurnId = turnId
-      const stepUserTurnId = userTurnId
-      if (steps >= 8) {
-        const message = '这一步先停在这里。'
-        emit({ type: 'error', postId: input.postId, turnId: stepTurnId, message })
-        note({ type: 'error', turnId: stepTurnId, message })
-        const next = pull()
-        if (!next) break
-        deliver(next)
-        context = loadContext()
-        steps = 0
-        continue
-      }
+    const acceptQueued = (item: PendingSend) => {
+      deliver(item)
+      syncPolicy(item.mode)
+    }
 
-      compact(context.system, stepUserTurnId, stepTurnId)
-      let partial = ''
-      let streamed: Awaited<ReturnType<typeof complete>>
-      try {
-        streamed = await complete({
-          url,
-          key,
-          model: state.model,
-          messages: [{ role: 'system', content: context.system }, ...session.messages.map((item) => item.message)],
-          signal,
-          onDelta: (text) => {
-            const clean = scrubText(text, key)
-            partial += clean
-            emit({ type: 'delta', postId: input.postId, turnId: stepTurnId, text: clean })
+    const currentMode = (): SessionMode => mode
+    syncPolicy(input.mode)
+    pushUser(userTurnId, input.text)
+    if (currentMode() === 'multitask' && !options?.child && !isGitWorkTree(session.workspace)) {
+      live({ type: 'error', postId: input.postId, turnId, message: notRepoMessage })
+      note({ type: 'error', turnId, message: notRepoMessage })
+      return { ok: true }
+    }
+
+    const runSteps = async () => {
+      let steps = 0
+      let debugEnded = false
+      while (!signal.aborted && !debugEnded) {
+        const stepTurnId = turnId
+        const stepUserTurnId = userTurnId
+        if (steps >= 8) {
+          const message = '这一步先停在这里。'
+          live({ type: 'error', postId: input.postId, turnId: stepTurnId, message })
+          note({ type: 'error', turnId: stepTurnId, message })
+          const next = pull()
+          if (!next) break
+          acceptQueued(next)
+          steps = 0
+          continue
+        }
+
+        const context = loadContext()
+        compact(context.system, stepUserTurnId, stepTurnId)
+        const phaseAtStep = phase
+        let partial = ''
+        let streamed: Awaited<ReturnType<typeof complete>>
+        try {
+          streamed = await complete({
+            url,
+            key,
+            model: state.model,
+            messages: [{ role: 'system', content: context.system }, ...session.messages.map((item) => item.message)],
+            tools: schemasFor(toolsFor(mode, phase, options?.child ?? false)),
+            signal,
+            onDelta: (text) => {
+              const clean = scrubText(text, key)
+              partial += clean
+              live({ type: 'delta', postId: input.postId, turnId: stepTurnId, text: clean })
+            }
+          })
+        } catch (error) {
+          if (signal.aborted) {
+            if (partial) note({ type: 'assistant', turnId: stepTurnId, text: partial })
+            break
           }
-        })
-      } catch (error) {
+          throw error
+        }
         if (signal.aborted) {
           if (partial) note({ type: 'assistant', turnId: stepTurnId, text: partial })
           break
         }
-        throw error
-      }
-      if (signal.aborted) {
-        if (partial) note({ type: 'assistant', turnId: stepTurnId, text: partial })
-        break
-      }
 
-      steps += 1
-      const assistantText = scrubText(streamed.content, key)
-      if (assistantText) note({ type: 'assistant', turnId: stepTurnId, text: assistantText })
-      const usage = streamed.usage
-        ? { promptTokens: streamed.usage.promptTokens, completionTokens: streamed.usage.completionTokens, chars: 0, estimated: false }
-        : {
-            promptTokens: 0,
-            completionTokens: 0,
-            chars:
-              context.system.length +
-              session.messages.reduce((sum, item) => sum + messageBody(item.message).length, 0) +
-              streamed.content.length,
-            estimated: true
+        steps += 1
+        const assistantText = scrubText(streamed.content, key)
+        if (assistantText) note({ type: 'assistant', turnId: stepTurnId, text: assistantText })
+        const usage = streamed.usage
+          ? { promptTokens: streamed.usage.promptTokens, completionTokens: streamed.usage.completionTokens, chars: 0, estimated: false }
+          : {
+              promptTokens: 0,
+              completionTokens: 0,
+              chars:
+                context.system.length +
+                session.messages.reduce((sum, item) => sum + messageBody(item.message).length, 0) +
+                streamed.content.length,
+              estimated: true
+            }
+        live({ type: 'usage', postId: input.postId, turnId: stepTurnId, ...usage })
+        note({ type: 'usage', turnId: stepTurnId, ...usage })
+
+        if (streamed.toolCalls.length === 0) {
+          if (assistantText) remember(stepTurnId, { role: 'assistant', content: assistantText })
+          if (mode === 'debug' && phase) {
+            const stepped = stepDebug(phase, { kind: 'model' })
+            if (stepped.phase !== phase) {
+              publishPhase(stepped.phase)
+              continue
+            }
           }
-      emit({ type: 'usage', postId: input.postId, turnId: stepTurnId, ...usage })
-      note({ type: 'usage', turnId: stepTurnId, ...usage })
+          break
+        }
 
-      if (streamed.toolCalls.length === 0) {
-        if (assistantText) remember(stepTurnId, { role: 'assistant', content: assistantText })
+        const { outputs, held } = applyToolCalls({
+          calls: streamed.toolCalls,
+          workspace: session.workspace,
+          phrases: state.sensitivePhrases,
+          roots: context.roots,
+          key,
+          postId: input.postId,
+          turnId: stepTurnId,
+          emit: live,
+          note,
+          mode,
+          phase,
+          child: options?.child ?? false,
+          directWrite: options?.directWrite ?? false,
+          onTasks: (tasks) => {
+            recorded = tasks
+            fromMultitask = currentMode() === 'multitask'
+          }
+        })
+        let heldContent = ''
+        let applied = false
+        if (held) {
+          const outcome = await settleHeld(held, stepTurnId, signal, key, input.postId, live, note)
+          if (outcome.stopped || signal.aborted) break
+          heldContent = outcome.content
+          applied = outcome.applied === true
+        }
+
+        remember(stepTurnId, {
+          role: 'assistant',
+          content: assistantText || null,
+          tool_calls: streamed.toolCalls.map((call) => ({
+            id: call.id,
+            type: 'function' as const,
+            function: { name: call.name, arguments: call.arguments }
+          }))
+        })
+        for (const call of streamed.toolCalls) {
+          const content = held && call.id === held.callId ? heldContent : (outputs.get(call.id) ?? '')
+          remember(stepTurnId, { role: 'tool', tool_call_id: call.id, content })
+        }
+
+        if (mode === 'debug' && phase && applied) {
+          const stepped = stepDebug(phase, { kind: 'tool', name: 'propose_edit', approved: true })
+          if (stepped.ended) debugEnded = true
+          if (stepped.phase !== phase) publishPhase(stepped.phase)
+        } else if (mode === 'debug' && phase && phase === phaseAtStep) {
+          const stepped = stepDebug(phase, { kind: 'model' })
+          if (stepped.phase !== phase) publishPhase(stepped.phase)
+        }
+        if (debugEnded) break
+
+        // A line sent during this tool step is delivered before the next model call, in this same session.
         const next = pull()
-        if (!next) break
-        deliver(next)
-        context = loadContext()
-        steps = 0
-        continue
-      }
-
-      const { outputs, held } = applyToolCalls({
-        calls: streamed.toolCalls,
-        workspace: session.workspace,
-        phrases: state.sensitivePhrases,
-        roots: context.roots,
-        key,
-        postId: input.postId,
-        turnId: stepTurnId,
-        emit,
-        note
-      })
-      let heldContent = ''
-      if (held) {
-        const outcome = await settleHeld(held, stepTurnId, signal, key, input.postId, emit, note)
-        if (outcome.stopped || signal.aborted) break
-        heldContent = outcome.content
-      }
-
-      remember(stepTurnId, {
-        role: 'assistant',
-        content: assistantText || null,
-        tool_calls: streamed.toolCalls.map((call) => ({
-          id: call.id,
-          type: 'function' as const,
-          function: { name: call.name, arguments: call.arguments }
-        }))
-      })
-      for (const call of streamed.toolCalls) {
-        const content = held && call.id === held.callId ? heldContent : (outputs.get(call.id) ?? '')
-        remember(stepTurnId, { role: 'tool', tool_call_id: call.id, content })
-      }
-
-      // A line sent during this tool step is delivered before the next model call, in this same session.
-      const next = pull()
-      if (next) {
-        deliver(next)
-        context = loadContext()
-        steps = 0
+        if (next) {
+          acceptQueued(next)
+          steps = 0
+        }
       }
     }
 
+    await runSteps()
+    if (!signal.aborted && recorded && fromMultitask && !options?.child) {
+      const tasks = recorded
+      recorded = null
+      watchInstead(input.postId, controller)
+      const planText = planOf(readEvents(session.file))?.text || input.text
+      await scheduleTasks({
+        parentId: input.postId,
+        folder: session.workspace,
+        tasks,
+        planText,
+        signal,
+        emit,
+        note,
+        key
+      })
+    }
+    while (!signal.aborted) {
+      const next = pull()
+      if (!next) break
+      acceptQueued(next)
+      await runSteps()
+    }
+
     if (signal.aborted) noteStop()
-    return { ok: true }
+    return { ok: true, stopped: signal.aborted }
   } catch (error) {
     if (signal.aborted) {
       if (!didStop) {
-        emit({ type: 'error', postId: input.postId, turnId, message: '已停止。' })
+        live({ type: 'error', postId: input.postId, turnId, message: '已停止。' })
         note({ type: 'error', turnId, message: '已停止。' })
         flushPending('已停止。')
       }
-      return { ok: true }
+      return { ok: true, stopped: true }
     }
     const raw = error instanceof Error && error.message ? error.message : '没有连上模型接口。'
     const message = raw.includes(key) ? '没有连上模型接口。' : raw
     const cleaned = scrubText(message, key)
-    emit({ type: 'error', postId: input.postId, turnId, message: cleaned })
+    live({ type: 'error', postId: input.postId, turnId, message: cleaned })
     note({ type: 'error', turnId, message: cleaned })
     flushPending(cleaned)
     return { ok: false, message: cleaned }
   } finally {
-    running = false
-    if (activePostId === input.postId) activePostId = null
-    if (abortController === controller) abortController = null
+    release(input.postId, controller)
   }
 }
 
-function openSession(postId: string, workspace: string, titleText: string, key: string): Session | null {
+function openSession(postId: string, workspace: string, titleText: string, key: string, parentId?: string): Session | null {
   const existing = sessions.get(postId)
   if (existing) return existing
   const file = sessionPath(sessionsDir(), postId)
@@ -454,7 +675,8 @@ function openSession(postId: string, workspace: string, titleText: string, key: 
     workspace,
     title: scrubText(titleText.slice(0, 18) || '会话', key),
     excerpt: scrubText(titleText.slice(0, 500), key),
-    createdAt: new Date().toISOString()
+    createdAt: new Date().toISOString(),
+    parentId
   }
   if (!appendEvent(file, meta, key)) return null
   const session: Session = { file, workspace, messages: [] }
@@ -488,6 +710,11 @@ function applyToolCalls(input: {
   turnId: string
   emit: Emit
   note: (event: SessionEvent) => void
+  mode: SessionMode
+  phase: DebugPhase | null
+  child: boolean
+  directWrite: boolean
+  onTasks?: (tasks: TaskSpec[]) => void
 }): { outputs: Map<string, string>; held: Held | null } {
   const outputs = new Map<string, string>()
   let held: Held | null = null
@@ -500,6 +727,52 @@ function applyToolCalls(input: {
   const linesOf = (lines: PatchLine[]): PatchLine[] => lines.map((line) => ({ kind: line.kind, text: scrubText(line.text, input.key) }))
 
   for (const call of input.calls) {
+    const rejection = rejectionFor(input.mode, input.phase, call.name, input.child)
+    if (rejection) {
+      show('拒绝', call.name, rejection)
+      outputs.set(call.id, rejection)
+      continue
+    }
+    if (call.name === 'propose_tasks') {
+      const parsed = parseTaskSpecs(argsOf(call))
+      if (!parsed) {
+        outputs.set(call.id, '任务参数无效。')
+        continue
+      }
+      input.onTasks?.(parsed)
+      const body = parsed.map((task) => `${task.id} ${task.title} after:${task.after.join(',') || '-'}`).join('\n')
+      show('Tasks', String(parsed.length), body)
+      input.note({ type: 'tasks', tasks: parsed })
+      input.emit({ type: 'tasks', postId: input.postId, tasks: parsed })
+      outputs.set(call.id, `已记录 ${parsed.length} 个任务。`)
+      continue
+    }
+    if (input.directWrite && (call.name === 'propose_edit' || call.name === 'write_file')) {
+      const record = argsOf(call)
+      if (call.name === 'propose_edit') {
+        const requestPath = stringArg(record, 'path')
+        const oldString = stringArg(record, 'old_string')
+        const newString = stringArg(record, 'new_string')
+        if (!requestPath || oldString === null || newString === null) {
+          outputs.set(call.id, '修改参数无效。')
+          continue
+        }
+        const wrote = commitEdit(input.workspace, requestPath, oldString, newString)
+        show('Edit', requestPath, wrote.ok ? '已直接写入这个检出。' : wrote.error)
+        outputs.set(call.id, wrote.ok ? '已写入。' : wrote.error)
+        continue
+      }
+      const requestPath = stringArg(record, 'path')
+      const content = stringArg(record, 'content')
+      if (!requestPath || content === null) {
+        outputs.set(call.id, '写入参数无效。')
+        continue
+      }
+      const wrote = commitWrite(input.workspace, requestPath, content)
+      show('Write', requestPath, wrote.ok ? '已直接写入这个检出。' : wrote.error)
+      outputs.set(call.id, wrote.ok ? '已写入。' : wrote.error)
+      continue
+    }
     if (call.name === 'read_file' || call.name === 'glob' || call.name === 'grep' || call.name === 'read_skill') {
       const record = argsOf(call)
       if (call.name === 'read_file') {
@@ -674,7 +947,7 @@ async function settleHeld(
   postId: string,
   emit: Emit,
   note: (event: SessionEvent) => void
-): Promise<{ content: string; stopped: boolean }> {
+): Promise<{ content: string; stopped: boolean; applied?: boolean }> {
   if (held.kind === 'command') return settleCommand(held, stepTurnId, signal, key, postId, emit, note)
   if (held.kind === 'agent') return settleAgent(held, stepTurnId, signal, key, postId, emit, note)
   const accept = await waitForDecision(held.id, signal)
@@ -696,7 +969,7 @@ async function settleHeld(
   }
   emit({ type: 'proposal-resolved', proposalId: held.id, status: 'applied' })
   note({ type: 'proposal-resolved', proposalId: held.id, status: 'applied' })
-  return { content: '已写入。', stopped: false }
+  return { content: '已写入。', stopped: false, applied: true }
 }
 
 async function settleCommand(
@@ -864,6 +1137,7 @@ async function complete(input: {
   key: string
   model: string
   messages: TranscriptMessage[]
+  tools: ReturnType<typeof schemasFor>
   signal: AbortSignal
   onDelta: (text: string) => void
 }): Promise<{ content: string; toolCalls: ToolCall[]; usage: { promptTokens: number; completionTokens: number } | null }> {
@@ -876,10 +1150,10 @@ async function complete(input: {
   for (let attempt = 0; attempt <= policy.attempts; attempt++) {
     const linked = linkSignal(input.signal, 120_000)
     try {
-      let response = await postChat(input, true, linked.signal)
+      let response = await postChat(input, input.tools, true, linked.signal)
       if (response.status === 400 && !input.signal.aborted) {
         await response.text().catch(() => '')
-        response = await postChat(input, false, linked.signal)
+        response = await postChat(input, input.tools, false, linked.signal)
       }
       if (!response.ok) {
         const detail = safeMessage(await response.text(), input.key)
@@ -929,13 +1203,14 @@ function waitForRetry(ms: number, signal: AbortSignal): Promise<void> {
 
 function postChat(
   input: { url: string; key: string; model: string; messages: TranscriptMessage[] },
+  selected: ReturnType<typeof schemasFor>,
   includeUsage: boolean,
   signal: AbortSignal
 ): Promise<Response> {
   const body: Record<string, unknown> = {
     model: input.model,
     messages: input.messages,
-    tools,
+    tools: selected,
     stream: true
   }
   if (includeUsage) body.stream_options = { include_usage: true }
@@ -1045,6 +1320,367 @@ async function readSse(
       .sort((left, right) => left[0] - right[0])
       .map(([, call], index) => ({ ...call, id: call.id || `call_${index}` }))
   }
+}
+
+async function scheduleTasks(input: {
+  parentId: string
+  folder: string
+  tasks: TaskSpec[]
+  planText: string
+  signal: AbortSignal
+  emit: Emit
+  note: (event: SessionEvent) => void
+  key: string
+}): Promise<void> {
+  const statuses = new Map<string, TaskStatus>()
+  const remaining = new Map(input.tasks.map((task) => [task.id, task]))
+  const inflight = new Map<string, Promise<void>>()
+  let folderReal = input.folder
+  try {
+    folderReal = fs.realpathSync(input.folder)
+  } catch {
+    input.emit({ type: 'error', postId: input.parentId, turnId: input.parentId, message: notRepoMessage })
+    input.note({ type: 'error', turnId: input.parentId, message: notRepoMessage })
+    return
+  }
+  const userData = userDataDir()
+  const write = (
+    task: TaskSpec,
+    status: TaskStatus,
+    fields: { worktree: string; branch: string; base?: string; stat?: string; detail?: string; childId?: string }
+  ) => {
+    statuses.set(task.id, status)
+    input.note({
+      type: 'task',
+      taskId: task.id,
+      title: task.title,
+      worktree: fields.worktree,
+      branch: fields.branch,
+      status,
+      base: fields.base,
+      stat: fields.stat,
+      detail: fields.detail,
+      childId: fields.childId
+    })
+    input.emit({
+      type: 'task',
+      postId: input.parentId,
+      taskId: task.id,
+      title: task.title,
+      worktree: fields.worktree,
+      branch: fields.branch,
+      status,
+      base: fields.base,
+      stat: fields.stat,
+      detail: fields.detail,
+      childId: fields.childId
+    })
+  }
+  const launch = (task: TaskSpec): Promise<void> => {
+    const dest = worktreeDestination(userData, folderReal, task.id)
+    const branch = branchName(task.id)
+    const added = addWorktree(folderReal, task.id, dest)
+    if (!added.ok) {
+      write(task, 'failed', { worktree: dest, branch, detail: added.message })
+      return Promise.resolve()
+    }
+    const childId = randomUUID()
+    write(task, 'running', { worktree: added.dest, branch: added.branch, base: added.base, childId })
+    return runTurn(
+      {
+        postId: childId,
+        turnId: randomUUID(),
+        userTurnId: randomUUID(),
+        text: `完成这项任务：${task.title}`,
+        mode: 'agent'
+      },
+      input.emit,
+      {
+        parentId: input.parentId,
+        workspace: added.dest,
+        directWrite: true,
+        child: true,
+        surfacePostId: input.parentId,
+        taskId: task.id,
+        taskTitle: task.title,
+        planText: input.planText
+      }
+    )
+      .then((result) => {
+        const stat = worktreeStat(added.dest, added.base)
+        const baseFields = { worktree: added.dest, branch: added.branch, base: added.base, stat, childId }
+        if (!result.ok) {
+          write(task, 'failed', { ...baseFields, detail: result.message })
+          return
+        }
+        if (input.signal.aborted || result.stopped) {
+          write(task, 'failed', { ...baseFields, detail: '已停止。' })
+          return
+        }
+        write(task, 'done', baseFields)
+      })
+      .catch(() => {
+        write(task, 'failed', { worktree: added.dest, branch: added.branch, base: added.base, detail: '这项没有跑完。', childId })
+      })
+  }
+
+  while (remaining.size > 0 || inflight.size > 0) {
+    if (input.signal.aborted) {
+      for (const task of remaining.values()) write(task, 'failed', { worktree: '', branch: branchName(task.id), detail: '已停止。' })
+      remaining.clear()
+      await Promise.allSettled([...inflight.values()])
+      return
+    }
+    for (const task of [...remaining.values()]) {
+      if (turnSlots() >= 3) break
+      const kind = classifyTask(task, statuses)
+      if (kind === 'wait') continue
+      if (kind === 'fail') {
+        remaining.delete(task.id)
+        write(task, 'failed', { worktree: '', branch: branchName(task.id), detail: '依赖的任务没有完成，这一项没有开始。' })
+        continue
+      }
+      remaining.delete(task.id)
+      const promise = launch(task).finally(() => {
+        inflight.delete(task.id)
+      })
+      inflight.set(task.id, promise)
+    }
+    if (inflight.size === 0) {
+      if (turnSlots() >= 3 && remaining.size > 0) {
+        await waitForSlot(input.signal)
+        continue
+      }
+      for (const task of remaining.values()) {
+        write(task, 'failed', { worktree: '', branch: branchName(task.id), detail: '依赖没有完成，这一项没有开始。' })
+      }
+      remaining.clear()
+      break
+    }
+    await Promise.race([...inflight.values()])
+  }
+}
+
+function waitForSlot(signal: AbortSignal): Promise<void> {
+  if (signal.aborted || turnSlots() < 3) return Promise.resolve()
+  return new Promise((resolve) => {
+    const timer = setInterval(() => {
+      if (signal.aborted || turnSlots() < 3) {
+        clearInterval(timer)
+        resolve()
+      }
+    }, 200)
+  })
+}
+
+export function setSessionMode(postId: string, mode: SessionMode): KernelResult {
+  const key = readKey() ?? ''
+  const file = sessionPath(sessionsDir(), postId)
+  if (!file || !fs.existsSync(file)) return { ok: true }
+  const events = readEvents(file)
+  const current = modeOf(events)
+  const has = events.some((event) => event.type === 'mode')
+  if (has && current === mode) return hasRun(postId) ? { ok: true, message: modeSwitchNote } : { ok: true }
+  if (!appendEvent(file, { type: 'mode', mode, at: new Date().toISOString() }, key)) {
+    return { ok: false, message: '会话没有写入磁盘。' }
+  }
+  return hasRun(postId) ? { ok: true, message: modeSwitchNote } : { ok: true }
+}
+
+export async function startPlan(
+  input: { postId: string; action: PlanAction; text: string; turnId: string; userTurnId: string },
+  emit: Emit
+): Promise<KernelResult> {
+  const state = readState()
+  const key = readKey() ?? ''
+  if (!state.workspace) return { ok: false, message: '先选一个文件夹。' }
+  const session = openSession(input.postId, state.workspace, input.text, key)
+  if (!session) return { ok: false, message: '会话没有写入磁盘。' }
+  const planId = randomUUID()
+  const at = new Date().toISOString()
+  const note = (event: SessionEvent) => {
+    appendEvent(session.file, event, key)
+  }
+  if (input.action === 'build-apart' && !isGitWorkTree(session.workspace)) {
+    note({ type: 'plan', planId, text: input.text })
+    note({ type: 'user', turnId: input.userTurnId, text: scrubText(planUserText(input.action, input.text), key) })
+    emit({ type: 'plan', postId: input.postId, planId, text: input.text })
+    emit({ type: 'error', postId: input.postId, turnId: input.turnId, message: notRepoApartMessage })
+    note({ type: 'error', turnId: input.turnId, message: notRepoApartMessage })
+    return { ok: true }
+  }
+  for (const event of planLeadEvents({ planId, text: input.text, action: input.action, at })) {
+    note(event)
+    if (event.type === 'plan') emit({ type: 'plan', postId: input.postId, planId: event.planId, text: event.text })
+    else if (event.type === 'plan-resolved') emit({ type: 'plan-resolved', postId: input.postId, planId: event.planId, action: event.action })
+    else if (event.type === 'mode') emit({ type: 'mode', postId: input.postId, mode: event.mode })
+  }
+  const mode: SessionMode = input.action === 'build-here' ? 'agent' : input.action === 'build-apart' ? 'multitask' : 'plan'
+  return runTurn(
+    { postId: input.postId, turnId: input.turnId, userTurnId: input.userTurnId, text: planUserText(input.action, input.text), mode },
+    emit
+  )
+}
+
+export async function startDebugChoice(
+  input: { postId: string; action: 'fixed' | 'open'; turnId: string; userTurnId: string },
+  emit: Emit
+): Promise<KernelResult> {
+  const state = readState()
+  const key = readKey() ?? ''
+  if (!state.workspace) return { ok: false, message: '先选一个文件夹。' }
+  const session = openSession(input.postId, state.workspace, '调试', key)
+  if (!session) return { ok: false, message: '会话没有写入磁盘。' }
+  if (debugPhaseOf(readEvents(session.file)) !== 'fix') return { ok: false, message: '现在不能这么选。' }
+  const phase = input.action === 'fixed' ? 'cleanup' : 'instrument'
+  const text = input.action === 'fixed' ? debugFixedText : debugOpenText
+  if (!appendEvent(session.file, { type: 'debug', phase }, key)) return { ok: false, message: '会话没有写入磁盘。' }
+  emit({ type: 'debug', postId: input.postId, phase })
+  return runTurn({ postId: input.postId, turnId: input.turnId, userTurnId: input.userTurnId, text, mode: 'debug' }, emit)
+}
+
+export async function applyChildTask(
+  input: { postId: string; taskId: string; turnId: string; userTurnId: string },
+  emit: Emit
+): Promise<KernelResult> {
+  const state = readState()
+  const key = readKey() ?? ''
+  if (!state.workspace) return { ok: false, message: '先选一个文件夹。' }
+  const session = openSession(input.postId, state.workspace, '拿回来', key)
+  if (!session) return { ok: false, message: '会话没有写入磁盘。' }
+  const task = tasksOf(readEvents(session.file)).find((item) => item.id === input.taskId)
+  if (!task?.worktree || !task.base) return { ok: false, message: '找不到这个子任务。' }
+  if (task.status !== 'done') return { ok: false, message: '这个子任务还不能拿回来。' }
+  const diff = worktreeFiles(task.worktree, task.base)
+  if (!diff.ok) return { ok: false, message: diff.message }
+  const note = (event: SessionEvent) => {
+    appendEvent(session.file, event, key)
+  }
+  note({ type: 'user', turnId: input.userTurnId, text: scrubText(applyUserText(task.title), key) })
+  if (diff.files.length === 0) {
+    const message = '没有可以拿回来的改动。'
+    emit({ type: 'error', postId: input.postId, turnId: input.turnId, message })
+    note({ type: 'error', turnId: input.turnId, message })
+    return { ok: true }
+  }
+  const controller = new AbortController()
+  const untrack = trackAbort(input.postId, controller)
+  let failed = false
+  let declined = false
+  try {
+    for (const file of diff.files) {
+      if (controller.signal.aborted) break
+      const preview = file.status === 'D' ? deletePreview(file) : previewWrite(session.workspace, file.path, file.after)
+      if (!preview.ok) {
+        if (preview.error === '内容没有变化。') continue
+        failed = true
+        emit({ type: 'error', postId: input.postId, turnId: input.turnId, message: preview.error })
+        note({ type: 'error', turnId: input.turnId, message: preview.error })
+        continue
+      }
+      const proposalId = randomUUID()
+      imports.set(proposalId, { root: session.workspace, file })
+      const lines = preview.lines.map((item) => ({ kind: item.kind, text: scrubText(item.text, key) }))
+      const shown = scrubText(preview.display, key)
+      emit({ type: 'proposal', postId: input.postId, turnId: input.turnId, proposalId, path: shown, lines })
+      note({ type: 'proposal', turnId: input.turnId, proposalId, path: shown, lines })
+      const accept = await waitForDecision(proposalId, controller.signal)
+      imports.delete(proposalId)
+      if (!accept || controller.signal.aborted) {
+        if (!controller.signal.aborted) declined = true
+        emit({ type: 'proposal-resolved', proposalId, status: 'rejected' })
+        note({ type: 'proposal-resolved', proposalId, status: 'rejected' })
+        if (controller.signal.aborted) break
+        continue
+      }
+      const wrote = commitWorktreeFile(session.workspace, file)
+      if (!wrote.ok) {
+        failed = true
+        emit({ type: 'error', postId: input.postId, turnId: input.turnId, message: wrote.error })
+        note({ type: 'error', turnId: input.turnId, message: wrote.error })
+        emit({ type: 'proposal-resolved', proposalId, status: 'rejected' })
+        note({ type: 'proposal-resolved', proposalId, status: 'rejected' })
+        continue
+      }
+      emit({ type: 'proposal-resolved', proposalId, status: 'applied' })
+      note({ type: 'proposal-resolved', proposalId, status: 'applied' })
+    }
+  } finally {
+    untrack()
+  }
+  if (!failed && !declined && !controller.signal.aborted) {
+    note({
+      type: 'task',
+      taskId: task.id,
+      title: task.title,
+      worktree: task.worktree,
+      branch: task.branch ?? '',
+      status: 'applied',
+      base: task.base,
+      stat: task.stat,
+      childId: task.childId
+    })
+    emit({
+      type: 'task',
+      postId: input.postId,
+      taskId: task.id,
+      title: task.title,
+      worktree: task.worktree,
+      branch: task.branch ?? '',
+      status: 'applied',
+      base: task.base,
+      stat: task.stat,
+      childId: task.childId
+    })
+  }
+  return { ok: true }
+}
+
+function deletePreview(file: WorktreeFile): { ok: true; display: string; lines: PatchLine[] } {
+  const lines = file.before
+    .split(/\r?\n/)
+    .slice(0, 80)
+    .map((text) => ({ kind: 'del' as const, text }))
+  return { ok: true, display: file.path, lines: lines.length > 0 ? lines : [{ kind: 'del', text: file.path }] }
+}
+
+export function discardChildTask(postId: string, taskId: string, emit: Emit): KernelResult {
+  const state = readState()
+  const key = readKey() ?? ''
+  if (!state.workspace) return { ok: false, message: '先选一个文件夹。' }
+  const file = sessionPath(sessionsDir(), postId)
+  if (!file || !fs.existsSync(file)) return { ok: false, message: '找不到这个子任务。' }
+  const task = tasksOf(readEvents(file)).find((item) => item.id === taskId)
+  if (!task) return { ok: false, message: '找不到这个子任务。' }
+  if (task.status === 'discarded') return { ok: false, message: '这个子任务已经丢掉。' }
+  stopTask(postId, taskId)
+  if (task.worktree && task.branch) {
+    const removed = removeWorktree(state.workspace, task.worktree, task.branch)
+    if (!removed.ok) return { ok: false, message: removed.message }
+  }
+  const event: SessionEvent = {
+    type: 'task',
+    taskId: task.id,
+    title: task.title,
+    worktree: task.worktree ?? '',
+    branch: task.branch ?? '',
+    status: 'discarded',
+    base: task.base,
+    childId: task.childId
+  }
+  if (!appendEvent(file, event, key)) return { ok: false, message: '会话没有写入磁盘。' }
+  emit({
+    type: 'task',
+    postId,
+    taskId: task.id,
+    title: task.title,
+    worktree: event.worktree,
+    branch: event.branch,
+    status: 'discarded',
+    base: task.base,
+    childId: task.childId
+  })
+  return { ok: true }
 }
 
 function safeMessage(body: string, key: string): string {

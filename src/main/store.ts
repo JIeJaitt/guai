@@ -32,8 +32,12 @@ function filePath(): string {
   return path.join(app.getPath('userData'), 'settings.json')
 }
 
+export function userDataDir(): string {
+  return app.getPath('userData')
+}
+
 export function sessionsDir(): string {
-  return path.join(app.getPath('userData'), 'sessions')
+  return path.join(userDataDir(), 'sessions')
 }
 
 function load(): Disk {

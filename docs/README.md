@@ -47,7 +47,7 @@ The header shows token usage for the open session when the API returns usage. If
 
 ## Next
 
-Ask, Plan, Debug, and Multitask, specified together in [features/ask-plan-debug-multitask.md](features/ask-plan-debug-multitask.md) ([中文](features/ask-plan-debug-multitask.zh.md)). They are not in this build. The composer menu only prepends an instruction, and Multitask is still disabled.
+Ask, Plan, Debug, and Multitask are in this build. The spec is [features/ask-plan-debug-multitask.md](features/ask-plan-debug-multitask.md) ([中文](features/ask-plan-debug-multitask.zh.md)). A session has one mode, stored as a `mode` event. Ask and Plan, and Debug's investigate and wait phases, only receive read tools. Plan can be edited on the card, then built here or split into worktrees. Debug walks hypotheses, logs, a user reproduction, a small fix, and log removal. Multitask runs at most three children, each in its own Git worktree. The open folder stays unchanged until the user applies a child's diff. New sessions still start in Agent mode.
 
 ## Not in this stage
 
@@ -67,8 +67,9 @@ Unit tests bundle with esbuild because Node cannot import the extensionless Type
 ```bash
 npx tsc --noEmit -p tsconfig.node.json
 npx tsc --noEmit -p tsconfig.web.json
-npx esbuild src/main/files.test.ts src/main/shell.test.ts src/main/session.test.ts src/main/context.test.ts src/main/history.test.ts src/main/agents.test.ts --bundle --platform=node --format=cjs --outdir=out/tests
-node --test out/tests/files.test.js out/tests/shell.test.js out/tests/session.test.js out/tests/context.test.js out/tests/history.test.js out/tests/agents.test.js
+npx esbuild src/main/files.test.ts src/main/shell.test.ts src/main/session.test.ts src/main/context.test.ts src/main/history.test.ts src/main/agents.test.ts src/main/apis.test.ts src/main/worktree.test.ts src/main/runs.test.ts src/main/guard.test.ts --bundle --platform=node --format=cjs --outdir=out/tests
+npx esbuild src/shared/mode.test.ts --bundle --platform=node --format=cjs --outfile=out/tests/mode.test.js
+node --test out/tests/files.test.js out/tests/shell.test.js out/tests/session.test.js out/tests/context.test.js out/tests/history.test.js out/tests/agents.test.js out/tests/apis.test.js out/tests/mode.test.js out/tests/worktree.test.js out/tests/runs.test.js out/tests/guard.test.js
 ```
 
 ## Planning notes

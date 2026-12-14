@@ -37,4 +37,4 @@
 
 | 英文 | 中文 | 状态 | 主题 |
 | --- | --- | --- | --- |
-| [ask-plan-debug-multitask.md](ask-plan-debug-multitask.md) | [ask-plan-debug-multitask.zh.md](ask-plan-debug-multitask.zh.md) | 设计，未实现 | 询问、计划、调试、多任务作为一次改动 |
+| [ask-plan-debug-multitask.md](ask-plan-debug-multitask.md) | [ask-plan-debug-multitask.zh.md](ask-plan-debug-multitask.zh.md) | 已实现 | 询问、计划、调试、多任务作为一次改动 |

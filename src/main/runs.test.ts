@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { busyTurnMessage, claim, release, resetRunsForTests, stopTree, watchInstead } from './runs'
+
+test('a fourth concurrent turn is refused and the same post still queues', () => {
+  resetRunsForTests()
+  const first = claim('a', null, 'turn')
+  const second = claim('b', null, 'turn')
+  const third = claim('c', null, 'turn')
+  assert.equal(first.ok && !first.queued, true)
+  assert.equal(second.ok && !second.queued, true)
+  assert.equal(third.ok && !third.queued, true)
+  const fourth = claim('d', null, 'turn')
+  assert.equal(fourth.ok, false)
+  if (!fourth.ok) assert.equal(fourth.message, busyTurnMessage)
+  assert.equal(fourth.ok ? '' : fourth.message, '上一次还没结束。')
+  const same = claim('a', null, 'turn')
+  assert.equal(same.ok, true)
+  if (same.ok) assert.equal(same.queued, true)
+  if (first.ok && !first.queued) release('a', first.controller)
+  if (second.ok && !second.queued) release('b', second.controller)
+  if (third.ok && !third.queued) release('c', third.controller)
+  const again = claim('d', null, 'turn')
+  assert.equal(again.ok && !again.queued, true)
+  if (again.ok && !again.queued) release('d', again.controller)
+  resetRunsForTests()
+})
+
+test('stopping a parent aborts the children it started', () => {
+  resetRunsForTests()
+  const parent = claim('parent', null, 'turn')
+  assert.equal(parent.ok && !parent.queued, true)
+  if (!(parent.ok && !parent.queued)) return
+  watchInstead('parent', parent.controller)
+  const childA = claim('child-a', 'parent', 'turn', 'task-a')
+  const childB = claim('child-b', 'parent', 'turn', 'task-b')
+  const other = claim('other', null, 'turn')
+  assert.equal(childA.ok && !childA.queued, true)
+  assert.equal(childB.ok && !childB.queued, true)
+  assert.equal(other.ok && !other.queued, true)
+  stopTree('parent')
+  assert.equal(parent.controller.signal.aborted, true)
+  if (childA.ok && !childA.queued) assert.equal(childA.controller.signal.aborted, true)
+  if (childB.ok && !childB.queued) assert.equal(childB.controller.signal.aborted, true)
+  if (other.ok && !other.queued) assert.equal(other.controller.signal.aborted, false)
+  resetRunsForTests()
+})

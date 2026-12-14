@@ -1,5 +1,6 @@
 {
   "include": ["src/renderer/src/**/*", "src/shared/**/*"],
+  "exclude": ["src/**/*.test.ts"],
   "compilerOptions": {
     "composite": true,
     "target": "ESNext",

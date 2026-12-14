@@ -20,4 +20,8 @@ Settings can now store a command, arguments, and model for Claude Code, Codex, a
 
 [plan.md](plan.md) now matches this build. P0 through P6 are in.
 
-Feature specs now live under [features/](features/agent.md). The first spec is Ask, Plan, Debug, and Multitask as one change: a session mode and tool policy, a debug phase list, and Git worktrees for parallel tasks. It is not implemented. The composer still only prepends an instruction. Each feature document is an English file and a Chinese `.zh.md` file with the same content.
+Feature specs now live under [features/](features/agent.md). The first spec is Ask, Plan, Debug, and Multitask as one change: a session mode and tool policy, a debug phase list, and Git worktrees for parallel tasks. Each feature document is an English file and a Chinese `.zh.md` file with the same content.
+
+That spec is now in the kernel. The composer sets the session mode instead of prepending a line. Ask, Plan, and the read-only Debug phases do not receive write or command tools. Plan text is a session event the user can edit. Build apart and Multitask add up to three Git worktrees; applying a diff still goes through the existing approval path. A fourth concurrent turn is refused. New sessions still start in Agent mode.
+
+Ask, Plan, Debug, and Multitask landed in the Electron main process. The implementation — the session mode event, the tool filter, the debug phases, and the Git worktrees — is in the 实现 section of [features/ask-plan-debug-multitask.zh.md](features/ask-plan-debug-multitask.zh.md).

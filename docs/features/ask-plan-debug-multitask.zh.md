@@ -1,8 +1,8 @@
 # 询问、计划、调试、多任务
 
-状态：设计，未实现。日期：2026-12-14。
+状态：已实现。日期：2026-12-14。
 
-英文：[ask-plan-debug-multitask.md](ask-plan-debug-multitask.md)。两份内容相同。
+英文：[ask-plan-debug-multitask.md](ask-plan-debug-multitask.md)。规定与英文稿相同。实现只写在本文。
 
 本文规定一次改动。四种模式共用会话模式、工具策略和现有的批准循环。多任务额外使用 Git worktree，并允许同时跑多轮。
 
@@ -281,3 +281,119 @@ Cursor 没有说 `/multitask` 总是使用 worktree。本仓库在子任务可�
 Cursor 的 Ask 模式有只读终端。这一版让询问、计划，以及调试的 `investigate` 和 `wait` 都不包含 `run_command`。
 
 抓到的 Agent 帮助页和 worktree 页面，正文里也曾出现另一个产品名。上面引用的行为以这些 URL 上的行为为准。截图里的中文副标题没有在这些页面上找到。
+
+## 实现
+
+「当前代码」写的是改动之前。这一节按现在的文件写。模式、工具名单和阶段都在 Electron 主进程里生效。界面只把选择和按钮送过去。
+
+### 模式
+
+一条会话一份 jsonl，当前模式只有一个。模式是一条 `mode` 事件，字段是 `mode` 和 `at`。`src/shared/session.ts` 的 `projectView` 先把模式设成现有，再按文件顺序用最后一条合法的 `mode` 事件盖掉它。没有这条事件时，投影仍是现有。
+
+重启时 `src/main/log.ts` 的 `loadSessionSnapshot` 读取 `sessions/*.jsonl`，对每个文件调用 `projectSession`。`kernel:sessions` 用这次投影做首页列表，并去掉带 `parentId` 的子会话。
+
+`runTurn` 开始时 `syncPolicy` 再读一次该文件，把模式放进这一轮的局部变量。这一轮里的提示词、工具名单和工具执行都用这个变量。文件里还没有 `mode` 事件时，把这次发送带上的模式写进去；发送没有带模式就写现有。文件里已有模式、且和这次发送不同时，再追加一条 `mode` 事件。子任务在这里固定为现有，并在自己的 jsonl 还没有 `mode` 事件时写下现有。
+
+这个局部变量要等 `syncPolicy` 再跑才变。它在回合开始时跑一次。同一条会话有排队的下一句时，送出那一句之前再跑一次。会话正在跑时从界面切换模式，`setSessionMode` 仍立刻追加 `mode` 事件，并返回「这一轮仍用原来的模式结束。」已经读进局部变量的那一段模型调用，继续用原来的模式。
+
+还没有帖子时，「+」菜单只改输入框上的选择，默认是现有。会话文件还不存在时，`setSessionMode` 不写事件。第一次发送再把模式写入 jsonl。
+
+### 工具
+
+完整工具表在 `src/main/chat.ts`。每次模型调用之前，`runTurn` 用 `src/shared/mode.ts` 的 `toolsFor(mode, phase, child)` 取出允许的名字，`schemasFor` 只留下这些名字，再交给 `complete`。`postChat` 把这份名单放进请求的 `tools`。
+
+模型若仍返回名单之外的调用，`applyToolCalls` 在处理该调用的开头用 `rejectionFor` 拒绝。拒绝会记一条工具结果，名字是「拒绝」，正文点明模式或调试阶段，然后处理下一个调用。这一步不会读文件、不会提出补丁、不会启动 PowerShell，也不会启动本机代理。询问里落到 `propose_edit` 时，正文是「询问模式不能使用 propose_edit。」调试会带上阶段名，例如「调试模式的等待复现阶段不能使用 propose_edit。」
+
+子任务直接写入检出的那段逻辑，也排在这次拒绝之后。被拒绝的名字到不了写入。
+
+| 模式或阶段 | 发给模型的工具 |
+| --- | --- |
+| 现有 | `read_file`、`glob`、`grep`、`read_skill`、`propose_edit`、`write_file`、`run_command`、`call_agent` |
+| 询问、计划 | `read_file`、`glob`、`grep`、`read_skill` |
+| 多任务的父一轮 | 上面四个，再加 `propose_tasks` |
+| 调试的 `investigate`、`wait` | 上面四个 |
+| 调试的 `instrument`、`fix`、`cleanup` | 上面四个，再加 `propose_edit`、`write_file` |
+| 子任务 | 只读四个，加上 `propose_edit`、`write_file`、`run_command` |
+
+调试的三个可写阶段没有 `run_command`，也没有 `call_agent`。子任务没有 `call_agent`，也没有 `propose_tasks`。
+
+`src/main/prompt.ts` 的 `buildSystemPrompt` 按同一组模式和阶段换提示词。现有模式、且不是子任务时，仍用原来的句子。询问和计划的提示词要求根据工作区回答或写出计划，并写明不要声称文件已改或命令已跑。工作区规则和技能索引仍拼在后面。
+
+### 计划卡片
+
+模式是计划、且这一轮不在跑时，卡片显示一个文本框。初值是最近一条助手正文。上一次动作是 `revise` 时，初值改用已经存下的计划正文。用户可以在点按钮之前改文字。点下去的那段文字写入 `plan` 事件。
+
+三个按钮都走 `kernel:act`，由 `startPlan` 写入事件并另开一轮。`src/shared/session.ts` 的 `planLeadEvents` 决定写哪些事件。
+
+| 按钮 | 写入 | 随后一轮 |
+| --- | --- | --- |
+| 再改（`revise`） | `plan`，以及 `plan-resolved`，动作为 `revise`。不追加 `mode`。 | 用户句是「按我改过的这段重写计划：」加上正文。模式仍是计划，工具仍是只读四个。 |
+| 在这里做（`build-here`） | `plan`、`plan-resolved`（`build-here`）、`mode` 为现有。 | 用户句是「按这个计划在当前文件夹里做：」加上正文。这一轮使用现有模式的全部工具。写入和命令仍走原来的批准。 |
+| 分开做（`build-apart`） | 文件夹是 Git 仓库时：`plan`、`plan-resolved`（`build-apart`）、`mode` 为多任务。 | 用户句是「按这个计划拆开做：」加上正文。这一轮只读，并可以调用 `propose_tasks`。 |
+
+文件夹不是 Git 仓库时，「分开做」写入 `plan` 和那条用户句，再写错误「这个文件夹不是 Git 仓库，所以不能分开做。没有复制目录。」不切换模式，不创建检出。
+
+### 调试
+
+调试阶段是一条 `debug` 事件。进入调试且文件里还没有阶段时，`syncPolicy` 写成 `investigate`。下一步由 `stepDebug` 决定，`runTurn` 在模型回复之后按结果调用它。
+
+| 阶段 | 允许 | 怎么前进 |
+| --- | --- | --- |
+| `investigate` | 只读四个。提示词要求列出不止一条假设，并禁止修复。 | 这一步模型调用结束之后进入 `instrument`，同一轮可以继续。 |
+| `instrument` | 只读四个，加上 `propose_edit`、`write_file`。一次仍只批准一个。提示词只允许日志行。 | 一次修改被批准并写入后，阶段变为 `wait`。没有写入则留在 `instrument`。 |
+| `wait` | 只读四个。提示词请用户复现。 | 下一条用户消息把阶段设为 `fix`。这条消息就是复现记录。没有日志服务。 |
+| `fix` | 与 `instrument` 相同的写入工具，仍要批准。提示词要求按复现消息里的原因做小范围修改。 | 投影阶段是 `fix`、且这一轮不在跑时，卡片显示「仍有问题」和「修好了」。 |
+| `cleanup` | 与 `fix` 相同。提示词要求删掉调试日志、留下修复。 | 一次修改被批准并写入后，这一轮的调试循环结束。阶段留在 `cleanup`。模式仍是调试，直到用户再切换。 |
+
+「修好了」和「仍有问题」只在已存阶段是 `fix` 时接受，否则主进程回复「现在不能这么选。」
+
+「修好了」先追加阶段 `cleanup`，用户句是「已经修好。请删掉调试日志，留下修复。」然后新开一轮调试。「仍有问题」先追加阶段 `instrument`，用户句是「问题还在。请继续加日志检验假设，先不要修复。」
+
+### 多任务
+
+父一轮的工具是只读四个加上 `propose_tasks`。这个工具只把任务解析出来并追加 `tasks` 事件，不写文件。任务要能解析成 1 到 20 条，每条有 `id`、`title`，`after` 是必须先完成的任务 id，互相独立则为空。`id` 不能重复。解析失败时返回「任务参数无效。」，不创建检出。
+
+这一轮正常结束、且任务是在多任务模式下记下来的，父回合改成 `watch`，再由 `scheduleTasks` 启动子任务。`watch` 不占并发名额。父一轮在改成 `watch` 之前，自己占一个名额。
+
+同时处于 `turn` 的回合最多 3 个，数在 `src/main/runs.ts`。同一条会话的再次发送会排队。另一个会话在已经有三轮时再开始，得到「上一次还没结束。」子任务也占这三格。名额满了就等空位，再启动后面已经满足依赖的任务。
+
+`after` 里每一项要先变成 `done` 或 `applied`，该任务才启动。依赖是 `failed` 或 `discarded` 时，这一项标为失败，说明没有开始，不为它创建检出。
+
+可以开始的任务执行：
+
+```text
+git worktree add -b guai/<slug> <userData>/worktrees/<仓库路径哈希>/<slug> HEAD
+```
+
+参数是数组。`<slug>` 由任务 id 去掉字母、数字、点、下划线和连字符以外的字符得到，最长 48。清空之后改用 id 的短哈希。仓库路径哈希是打开文件夹真实路径的 SHA-256 前 16 位。`userData` 是 Electron 的用户数据目录。分支从当时的 `HEAD` 拉出。打开文件夹里未提交的文件不会被复制。父卡片写着：子任务从 `HEAD` 开始，不包含打开文件夹里未提交的修改。批准不是沙箱。
+
+某一项创建失败时，只把这一项写成 `failed`，并记下简短原因。路径已经存在、分支已经存在，或读不到 `HEAD`，都是这一项自己的失败。路径已经存在时不删除该目录。`git worktree add` 本身失败时，只删掉这次没建成的目标目录。其他任务继续。一项后来跑失败，也只改这一项的 `task` 事件；已经建好的检出留着，不会因此执行 `git worktree remove`。
+
+每个子任务有自己的 jsonl。`meta` 带 `parentId`。工作区是该 worktree。模式是现有。提示词带上任务标题；父计划正文还在时也带上。`propose_edit` 和 `write_file` 直接写入这个检出，不按块询问。`run_command` 仍先问，命中敏感词仍再问一次。没有 `call_agent`，也没有 `propose_tasks`。模型步数仍是八步。提案、命令，以及它们的结果和错误，会再写一份到父会话。父卡片用 `task` 事件显示状态和该检出相对基线的简短 diff 统计。
+
+「拿回来」只接受状态为 `done`、且记有检出和基线的子任务。它读 worktree 相对创建时那个 `HEAD` 的差异，在打开的文件夹上逐个文件生成提案。每一块仍等 `kernel:decide`。批准后，只有打开文件夹里的当前内容和 worktree 基线一致才写入。对不上时回复「原文对不上，没有写入。」，该文件保持原样。有一块失败或被拒绝时，这项不标成 `applied`，检出留着。全部通过才写成 `applied`。
+
+「丢掉」只处理点中的那一项。先停掉它的回合，再对该检出执行 `git worktree remove --force`。该分支没有在别处检出时删掉分支。状态写成 `discarded`。其他子任务的检出和事件不动。
+
+在父会话上停止，会中止父会话，以及从该父会话启动的每一个子回合。停止不删除检出。
+
+文件夹不是 Git 仓库时，多任务在模型调用之前停住，错误是「这个文件夹不是 Git 仓库，多任务停在这里。没有复制目录。」
+
+### 界面
+
+输入框的「+」菜单在 `src/renderer/src/components/Article.tsx`。五项是现有、询问、计划、调试、多任务。点一项调用 `onMode`，不再往草稿前面加句子。`src/renderer/src/App.tsx` 的 `chooseMode` 调用 `window.guai.setMode`。预加载把它送到 `kernel:set-mode`，主进程 `setSessionMode` 追加 `mode` 事件。输入框上的模式名可以点；当前不是现有时，点一下回到现有，走同一条通道。发送走 `kernel:send`，请求里带着当前模式。
+
+计划的三个按钮、调试的「修好了」和「仍有问题」、子任务的「拿回来」和「丢掉」走 `kernel:act`。动作名是 `build-here`、`build-apart`、`revise`、`debug-fixed`、`debug-open`、`apply-task`、`discard-task`。
+
+写入、不改、运行，以及拿回来时的每一块提案，走原来的 `kernel:decide`。
+
+### 这次仍然不做
+
+和「这次不做什么」一致，这一版的代码里也没有这些：
+
+- 询问的工具名单里没有 `run_command`。没有只读 shell。
+- worktree 只做添加和删除。没有安装脚本，没有依赖安装，没有云端虚拟机，也没有自动开 pull request。
+- 子任务的工具名单没有 `call_agent` 和 `propose_tasks`。提示词写明不要再拆多任务。
+- 调试的工具名单没有 `propose_tasks`，也不会创建 worktree。复现是已经打开的文件夹里的下一条用户消息。
+- 没有为这项功能加 MCP、hooks、嵌入索引或代理，也没有做「子代理」设置页。
+- 没有 `mode` 事件时，会话投影为现有。新会话输入框上的默认选择也是现有。

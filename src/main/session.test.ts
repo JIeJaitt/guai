@@ -81,3 +81,29 @@ test('a summary event replaces earlier turns and stays in the model transcript',
   assert.equal(transcript.some((message) => message.role === 'user' && message.content === 'EARLY_TOKEN'), false)
   assert.equal(transcript.some((message) => message.role === 'user' && message.content === 'LATE_TOKEN'), true)
 })
+
+test('a replay restores the mode, the plan text, and the debug phase', () => {
+  const events: SessionEvent[] = [
+    { type: 'meta', id: 'post-3', workspace: 'D:\\Work\\demo', title: 'mode', excerpt: 'mode', createdAt: '2026-12-14T00:00:00.000Z' },
+    { type: 'mode', mode: 'plan', at: '2026-12-14T00:00:00.000Z' },
+    { type: 'plan', planId: 'plan-9', text: 'EDITED_PLAN' },
+    { type: 'plan-resolved', planId: 'plan-9', action: 'revise' },
+    { type: 'debug', phase: 'wait' },
+    { type: 'mode', mode: 'debug', at: '2026-12-14T00:00:01.000Z' },
+    { type: 'tasks', tasks: [{ id: 't1', title: 'First', after: [] }] },
+    { type: 'task', taskId: 't1', worktree: 'D:\\wt', branch: 'guai/t1', status: 'done', stat: 'a.txt +1 -0' }
+  ]
+  const projected = projectSession(events)
+  assert.equal(projected?.post.mode, 'debug')
+  assert.equal(projected?.post.debugPhase, 'wait')
+  assert.equal(projected?.post.plan?.text, 'EDITED_PLAN')
+  assert.equal(projected?.post.plan?.action, 'revise')
+  assert.equal(projected?.post.tasks[0]?.title, 'First')
+  assert.equal(projected?.post.tasks[0]?.status, 'done')
+  assert.equal(projected?.post.tasks[0]?.stat, 'a.txt +1 -0')
+  const fresh = projectSession([
+    { type: 'meta', id: 'post-4', workspace: 'D:\\Work\\demo', title: 'plain', excerpt: 'plain', createdAt: '2026-12-14T00:00:00.000Z' }
+  ])
+  assert.equal(fresh?.post.mode, 'agent')
+  assert.equal(fresh?.post.debugPhase, null)
+})

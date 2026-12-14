@@ -1,7 +1,8 @@
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import path from 'path'
 import { emptyUsage, matchedSensitivePhrase, type KernelEvent, type KernelResult } from '../shared/kernel'
-import { isRunning, resetSessions, resolveProposal, runTurn, stopRun } from './chat'
+import { isPlanAction, isSessionMode } from '../shared/mode'
+import { applyChildTask, discardChildTask, isRunning, resetSessions, resolveProposal, runTurn, setSessionMode, startDebugChoice, startPlan, stopRun } from './chat'
 import { listWorkspaceFiles } from './files'
 import { gitNumstat, listPullRequests } from './git'
 import { runCommand } from './shell'
@@ -21,7 +22,7 @@ function text(value: unknown, max: number): string | null {
 function sessionView() {
   const state = readState()
   const snapshot = loadSessionSnapshot(sessionsDir())
-  const posts = snapshot.posts.filter((post) => !state.workspace || post.workspace === state.workspace)
+  const posts = snapshot.posts.filter((post) => !post.parentId && (!state.workspace || post.workspace === state.workspace))
   const usage: Record<string, typeof emptyUsage> = {}
   for (const post of posts) usage[post.id] = snapshot.usage[post.id] ?? emptyUsage
   return { posts, usage }
@@ -113,8 +114,9 @@ export function registerKernel(): void {
     return gitNumstat(folder)
   })
 
-  ipcMain.handle('kernel:stop', () => {
-    stopRun()
+  ipcMain.handle('kernel:stop', (_event, raw: unknown) => {
+    const postId = typeof raw === 'string' ? text(raw, 80) ?? undefined : undefined
+    stopRun(postId)
     return { ok: true as const }
   })
 
@@ -156,16 +158,85 @@ export function registerKernel(): void {
     const message = text(body?.text, 20_000)
     if (!postId || !turnId || !message) return { ok: false, message: '请求无效。' }
     const userTurnId = text(body?.userTurnId, 80) ?? `${turnId}-user`
+    const mode = isSessionMode(body?.mode) ? body.mode : undefined
     const emit = (payload: KernelEvent) => {
       if (!event.sender.isDestroyed()) event.sender.send('kernel:event', payload)
     }
     let result: KernelResult = { ok: false, message: '没有连上模型接口。' }
     try {
-      result = await runTurn({ postId, turnId, userTurnId, text: message }, emit)
+      result = await runTurn({ postId, turnId, userTurnId, text: message, mode }, emit)
       return result
     } finally {
       if (!(result.ok && result.queued)) emit({ type: 'done', postId, turnId })
     }
+  })
+
+  ipcMain.handle('kernel:set-mode', (event, raw: unknown) => {
+    const body = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null
+    const postId = text(body?.postId, 80)
+    if (!postId || !isSessionMode(body?.mode)) return { ok: false, message: '请求无效。' }
+    const result = setSessionMode(postId, body.mode)
+    if (result.ok && !event.sender.isDestroyed()) {
+      const payload: KernelEvent = { type: 'mode', postId, mode: body.mode, note: result.message }
+      event.sender.send('kernel:event', payload)
+    }
+    return result
+  })
+
+  ipcMain.handle('kernel:act', async (event, raw: unknown) => {
+    const body = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null
+    const postId = text(body?.postId, 80)
+    const action = typeof body?.action === 'string' ? body.action : ''
+    if (!postId) return { ok: false, message: '请求无效。' }
+    const emit = (payload: KernelEvent) => {
+      if (!event.sender.isDestroyed()) event.sender.send('kernel:event', payload)
+    }
+    if (action === 'build-here' || action === 'build-apart' || action === 'revise') {
+      if (!isPlanAction(action)) return { ok: false, message: '请求无效。' }
+      const planText = typeof body?.text === 'string' ? body.text.slice(0, 20_000) : ''
+      const turnId = text(body?.turnId, 80)
+      const userTurnId = text(body?.userTurnId, 80)
+      if (!turnId || !userTurnId || planText.trim() === '') return { ok: false, message: '请求无效。' }
+      let result: KernelResult = { ok: false, message: '没有连上模型接口。' }
+      try {
+        result = await startPlan({ postId, action, text: planText, turnId, userTurnId }, emit)
+        return result
+      } finally {
+        if (!(result.ok && result.queued)) emit({ type: 'done', postId, turnId })
+      }
+    }
+    if (action === 'debug-fixed' || action === 'debug-open') {
+      const turnId = text(body?.turnId, 80)
+      const userTurnId = text(body?.userTurnId, 80)
+      if (!turnId || !userTurnId) return { ok: false, message: '请求无效。' }
+      const choice = action === 'debug-fixed' ? 'fixed' : 'open'
+      let result: KernelResult = { ok: false, message: '没有连上模型接口。' }
+      try {
+        result = await startDebugChoice({ postId, action: choice, turnId, userTurnId }, emit)
+        return result
+      } finally {
+        if (!(result.ok && result.queued)) emit({ type: 'done', postId, turnId })
+      }
+    }
+    if (action === 'apply-task') {
+      const taskId = text(body?.taskId, 80)
+      const turnId = text(body?.turnId, 80)
+      const userTurnId = text(body?.userTurnId, 80)
+      if (!taskId || !turnId || !userTurnId) return { ok: false, message: '请求无效。' }
+      let result: KernelResult = { ok: false, message: '没有连上模型接口。' }
+      try {
+        result = await applyChildTask({ postId, taskId, turnId, userTurnId }, emit)
+        return result
+      } finally {
+        if (!(result.ok && result.queued)) emit({ type: 'done', postId, turnId })
+      }
+    }
+    if (action === 'discard-task') {
+      const taskId = text(body?.taskId, 80)
+      if (!taskId) return { ok: false, message: '请求无效。' }
+      return discardChildTask(postId, taskId, emit)
+    }
+    return { ok: false, message: '请求无效。' }
   })
 
   ipcMain.handle('kernel:decide', (_event, raw: unknown) => {

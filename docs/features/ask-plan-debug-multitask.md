@@ -1,6 +1,6 @@
 # Ask, Plan, Debug, and Multitask
 
-Status: design, not implemented. Date: 2026-12-14.
+Status: implemented. Date: 2026-12-14.
 
 Chinese: [ask-plan-debug-multitask.zh.md](ask-plan-debug-multitask.zh.md).
 

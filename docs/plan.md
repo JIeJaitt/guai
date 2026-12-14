@@ -59,7 +59,7 @@ Asking and the path check stop mistakes. A command the user accepts can do anyth
 
 ## Next
 
-Ask, Plan, Debug, and Multitask are specified together in [features/ask-plan-debug-multitask.md](features/ask-plan-debug-multitask.md) ([中文](features/ask-plan-debug-multitask.zh.md)). That document replaces the earlier plan-mode-only note. The default session stays on today's full tool list until the user picks a mode.
+Ask, Plan, Debug, and Multitask are implemented from [features/ask-plan-debug-multitask.md](features/ask-plan-debug-multitask.md) ([中文](features/ask-plan-debug-multitask.zh.md)). That document replaces the earlier plan-mode-only note. The default session stays on today's full tool list until the user picks a mode.
 
 ## Later
 

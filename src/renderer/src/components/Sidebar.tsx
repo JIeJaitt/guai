@@ -1,4 +1,4 @@
-import { ArrowLeft, CircleHelp, FolderClosed, Plus, Settings, Sparkles } from 'lucide-react'
+import { ArrowLeft, CircleHelp, FolderClosed, Plus, Search, Settings, Sparkles } from 'lucide-react'
 import { useState, type RefObject } from 'react'
 import type { Post } from '../sample'
 import { settings, type SettingId } from '../settings/catalog'
@@ -31,6 +31,9 @@ type Props = {
   onOpenSettings: () => void
   onCloseSettings: () => void
   onSelectSetting: (id: SettingId) => void
+  onOpenActions?: () => void
+  width: number
+  fluid?: boolean
 }
 
 function SettingButton({
@@ -75,17 +78,21 @@ export function Sidebar({
   onNew,
   onOpenSettings,
   onCloseSettings,
-  onSelectSetting
+  onSelectSetting,
+  onOpenActions,
+  width,
+  fluid
 }: Props) {
   const [helpOpen, setHelpOpen] = useState(false)
-  const [laterOpen, setLaterOpen] = useState(false)
   const readySettings = readySettingIds.map((id) => settings.find((item) => item.id === id)).filter((item) => item !== undefined)
   const laterSettings = settings.filter((item) => !readySettingIds.includes(item.id))
-  const laterSelected = laterSettings.some((item) => item.id === settingId)
 
   if (settingsOpen) {
     return (
-      <aside className="flex h-full w-[280px] shrink-0 flex-col border-r border-line bg-aside max-[760px]:h-auto max-[760px]:max-h-[42%] max-[760px]:w-full max-[760px]:min-h-0 max-[760px]:border-r-0 max-[760px]:border-b">
+      <aside
+        style={fluid ? undefined : { width, flexBasis: width }}
+        className="flex h-full shrink-0 flex-col border-r border-line bg-aside max-[760px]:h-auto max-[760px]:max-h-[42%] max-[760px]:w-full max-[760px]:min-h-0 max-[760px]:flex-none max-[760px]:border-r-0 max-[760px]:border-b"
+      >
         <div className="flex items-center gap-2 px-3 pt-4 pb-2">
           <button
             type="button"
@@ -103,21 +110,12 @@ export function Sidebar({
               <SettingButton key={item.id} item={item} active={item.id === settingId} onSelect={onSelectSetting} />
             ))}
           </div>
-          <button
-            type="button"
-            aria-expanded={laterOpen || laterSelected}
-            onClick={() => setLaterOpen((open) => !open)}
-            className="mt-4 px-3 text-left text-[13px] text-muted"
-          >
-            以后
-          </button>
-          {laterOpen || laterSelected ? (
-            <div className="mt-1 flex flex-col gap-0.5">
-              {laterSettings.map((item) => (
-                <SettingButton key={item.id} item={item} active={item.id === settingId} quiet onSelect={onSelectSetting} />
-              ))}
-            </div>
-          ) : null}
+          <div className="mt-4 px-3 text-[13px] text-muted">以后</div>
+          <div className="mt-1 flex flex-col gap-0.5">
+            {laterSettings.map((item) => (
+              <SettingButton key={item.id} item={item} active={item.id === settingId} quiet onSelect={onSelectSetting} />
+            ))}
+          </div>
           <div className="mt-5 px-3 text-[13px] text-muted">guai 0.1.0</div>
         </div>
       </aside>
@@ -125,7 +123,7 @@ export function Sidebar({
   }
 
   return (
-    <aside className="relative flex h-full w-[280px] shrink-0 flex-col border-r border-line bg-aside">
+    <aside style={{ width, flexBasis: width }} className="relative flex h-full shrink-0 flex-col border-r border-line bg-aside">
       {/*
         <div className="flex justify-center pt-6 pb-5">
           <img
@@ -136,14 +134,24 @@ export function Sidebar({
         </div>
       */}
       <div className="px-2 pt-2">
-        <input
-          ref={searchRef}
-          value={query}
-          aria-label="搜索会话"
-          placeholder="搜索"
-          onChange={(event) => onQuery(event.target.value)}
-          className="h-8 w-full rounded-[6px] bg-card px-3 text-[15px] text-ink placeholder:text-muted"
-        />
+        <div className="relative">
+          <Search size={15} strokeWidth={1.7} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted" />
+          <input
+            ref={searchRef}
+            value={query}
+            aria-label="搜索会话"
+            placeholder="搜索"
+            onChange={(event) => onQuery(event.target.value)}
+            className="h-8 w-full rounded-[6px] bg-card pr-16 pl-8 text-[15px] text-ink placeholder:text-muted"
+          />
+          <button
+            type="button"
+            onClick={onOpenActions}
+            className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded-[4px] px-1.5 py-0.5 text-[12px] text-muted hover:bg-[#f2f2f2]"
+          >
+            Ctrl K
+          </button>
+        </div>
       </div>
       <button type="button" onClick={onNew} className="mx-2 mt-1 flex h-8 items-center gap-2 rounded-[6px] px-2 text-left text-[15px] hover:bg-[#e8e8e8]">
         <Plus size={16} strokeWidth={1.7} />
@@ -206,11 +214,7 @@ export function Sidebar({
           <CircleHelp size={18} strokeWidth={1.6} />
         </button>
       </div>
-      {helpOpen ? (
-        <div className="absolute right-3 bottom-14 z-10 w-[188px] rounded-[6px] bg-card px-3 py-2 text-[13px] leading-6 text-ink shadow-[0_1px_3px_rgba(0,0,0,0.08)]">
-          先选一个文件夹。这个文件夹的对话会留在左边。改文件要点写入，跑命令要点运行。
-        </div>
-      ) : null}
+      {helpOpen ? <p className="px-5 pb-2 text-[13px] leading-6 text-muted">改文件要点写入，跑命令要点运行。</p> : null}
     </aside>
   )
 }

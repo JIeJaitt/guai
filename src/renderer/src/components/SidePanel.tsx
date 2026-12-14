@@ -42,51 +42,63 @@ function useStoredText(key: string): [string, (value: string) => void] {
   return [text, update]
 }
 
-const primaryTabs: { id: TabId; label: string }[] = [
-  { id: 'files', label: '文件' },
-  { id: 'changes', label: '改动' },
-  { id: 'terminal', label: '终端' }
-]
+const panelTabs: { id: TabId | 'now'; label: string }[] = [{ id: 'now', label: '这一步' }, ...tabs]
 
-export function SidePanel({ post, changes, workspace }: { post: Post | null; changes: DiffResult | null; workspace: string | null }) {
-  const [tab, setTab] = useState<TabId>('files')
-  const [moreOpen, setMoreOpen] = useState(false)
-  const moreTabs = tabs.filter((item) => !primaryTabs.some((primary) => primary.id === item.id))
-  const moreActive = moreTabs.some((item) => item.id === tab)
+export function SidePanel({
+  post,
+  changes,
+  workspace,
+  width
+}: {
+  post: Post | null
+  changes: DiffResult | null
+  workspace: string | null
+  width: number
+}) {
+  const [view, setView] = useState<TabId | 'now'>('now')
+  const step = stepOf(post)
 
   return (
-    <aside className="flex w-[380px] shrink-0 flex-col border-l border-line bg-card">
-      <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-line px-2 py-2">
-        {primaryTabs.map((item) => (
-          <TabButton key={item.id} label={item.label} pressed={tab === item.id} onClick={() => setTab(item.id)} />
-        ))}
-        <button
-          type="button"
-          aria-expanded={moreOpen || moreActive}
-          onClick={() => setMoreOpen((open) => !open)}
-          className={`h-7 shrink-0 rounded-[6px] px-2 text-[13px] ${moreOpen || moreActive ? 'text-ink' : 'text-muted hover:bg-[#f2f2f2]'}`}
-        >
-          更多
-        </button>
-        {moreOpen || moreActive
-          ? moreTabs.map((item) => <TabButton key={item.id} label={item.label} pressed={tab === item.id} onClick={() => setTab(item.id)} />)
-          : null}
+    <aside style={{ width, flexBasis: width }} className="flex shrink-0 flex-col border-l border-line bg-[#f7f8f8]">
+      <div className="shrink-0 border-b border-line px-3 py-2">
+        <div className="text-[13px] leading-5 text-muted">这一步 · {step}</div>
+        <div className="mt-1 flex flex-wrap gap-1">
+          {panelTabs.map((item) => (
+            <TabButton key={item.id} label={item.label} pressed={view === item.id} onClick={() => setView(item.id)} />
+          ))}
+        </div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
-        {tab === 'chat' ? <ChatPane post={post} /> : null}
-        {tab === 'files' ? <FilesPane workspace={workspace} /> : null}
-        {tab === 'changes' ? <ChangesPane changes={changes} /> : null}
-        {tab === 'diff' ? <DiffPane post={post} /> : null}
-        {tab === 'canvas' ? <NotePane storageKey={`guai-canvas:${workspace ?? 'none'}`} placeholder="写在这块画布上。只留在这台电脑。" /> : null}
-        {tab === 'pr' ? <PullPane workspace={workspace} /> : null}
-        {tab === 'browser' ? <BrowserPane /> : null}
-        {tab === 'terminal' ? <TerminalPane post={post} workspace={workspace} /> : null}
-        {tab === 'plan' ? <NotePane storageKey={`guai-plan:${post?.id ?? workspace ?? 'none'}`} placeholder="写下这一轮的做法。" /> : null}
-        {tab === 'tasks' ? <TasksPane post={post} workspace={workspace} /> : null}
-        {tab === 'agents' ? <AgentsPane /> : null}
+        {view === 'now' ? (
+          <div className="flex flex-col gap-4">
+            <DiffPane post={post} />
+            <ChangesPane changes={changes} />
+          </div>
+        ) : null}
+        {view === 'chat' ? <ChatPane post={post} /> : null}
+        {view === 'files' ? <FilesPane workspace={workspace} /> : null}
+        {view === 'changes' ? <ChangesPane changes={changes} /> : null}
+        {view === 'diff' ? <DiffPane post={post} /> : null}
+        {view === 'canvas' ? <NotePane storageKey={`guai-canvas:${workspace ?? 'none'}`} placeholder="写在这块画布上。只留在这台电脑。" /> : null}
+        {view === 'pr' ? <PullPane workspace={workspace} /> : null}
+        {view === 'browser' ? <BrowserPane /> : null}
+        {view === 'terminal' ? <TerminalPane post={post} workspace={workspace} /> : null}
+        {view === 'plan' ? <NotePane storageKey={`guai-plan:${post?.id ?? workspace ?? 'none'}`} placeholder="写下这一轮的做法。" /> : null}
+        {view === 'tasks' ? <TasksPane post={post} workspace={workspace} /> : null}
+        {view === 'agents' ? <AgentsPane /> : null}
       </div>
     </aside>
   )
+}
+
+function stepOf(post: Post | null): string {
+  for (const turn of post?.turns ?? []) {
+    const patches = turn.patches ?? (turn.patch ? [turn.patch] : [])
+    if (patches.some((patch) => patch.status === 'pending')) return '等你写入'
+    if (turn.commands?.some((command) => command.status === 'pending' || command.status === 'confirm')) return '等你运行'
+  }
+  if (post && patchesOf(post).length > 0) return '这一轮的改动'
+  return '还没有改动'
 }
 
 function TabButton({ label, pressed, onClick }: { label: string; pressed: boolean; onClick: () => void }) {

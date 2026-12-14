@@ -320,7 +320,7 @@ export const settings: SettingItem[] = [
   },
   {
     id: 'skills',
-    label: 'Skills 设置',
+    label: '技能',
     icon: Sparkles,
     summary: '会话可以调用的技能目录。',
     sections: [

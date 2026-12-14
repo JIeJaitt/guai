@@ -33,4 +33,4 @@ If a later document replaces an earlier "next" note in `docs/plan.md` or `docs/R
 
 | English | Chinese | Status | Subject |
 | --- | --- | --- | --- |
-| [ask-plan-debug-multitask.md](ask-plan-debug-multitask.md) | [ask-plan-debug-multitask.zh.md](ask-plan-debug-multitask.zh.md) | Design, not implemented | Ask, Plan, Debug, and Multitask as one change |
+| [ask-plan-debug-multitask.md](ask-plan-debug-multitask.md) | [ask-plan-debug-multitask.zh.md](ask-plan-debug-multitask.zh.md) | Implemented | Ask, Plan, Debug, and Multitask as one change |

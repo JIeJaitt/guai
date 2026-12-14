@@ -1,6 +1,7 @@
 import type { ApiDraft, ApiKind } from '../../shared/apis'
 import type { LocalAgentProfile } from '../../shared/agents'
 import type { DiffResult, FileListResult, KernelEvent, KernelResult, KernelState, PullResult, SkillSummary, TerminalResult, UsageTotals } from '../../shared/kernel'
+import type { PlanAction, SessionMode } from '../../shared/mode'
 import type { SessionSnapshot } from '../../shared/session'
 import type { WindowCommand } from '../../shared/window'
 import type { Post } from './sample'
@@ -22,10 +23,19 @@ interface GuaiBridge {
   files: () => Promise<FileListResult>
   pulls: () => Promise<PullResult>
   runTerminal: (input: { command: string; confirm?: boolean }) => Promise<TerminalResult>
-  stop: () => Promise<{ ok: true }>
+  stop: (postId?: string) => Promise<{ ok: true }>
   chooseWorkspace: () => Promise<{ path: string | null; message?: string }>
   pickFile: () => Promise<{ path: string | null }>
-  send: (input: { postId: string; turnId: string; userTurnId?: string; text: string }) => Promise<KernelResult>
+  send: (input: { postId: string; turnId: string; userTurnId?: string; text: string; mode?: SessionMode }) => Promise<KernelResult>
+  setMode: (input: { postId: string; mode: SessionMode }) => Promise<KernelResult>
+  act: (input: {
+    action: PlanAction | 'debug-fixed' | 'debug-open' | 'apply-task' | 'discard-task'
+    postId: string
+    text?: string
+    turnId?: string
+    userTurnId?: string
+    taskId?: string
+  }) => Promise<KernelResult>
   decide: (input: { proposalId: string; accept: boolean }) => Promise<KernelResult>
   command: (name: WindowCommand) => Promise<void>
   onEvent: (listener: (event: KernelEvent) => void) => () => void

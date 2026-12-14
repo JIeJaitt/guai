@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Bot, BrainCircuit, ChevronRight, Image, ListOrdered, Network, RotateCcw, type LucideIcon } from 'lucide-react'
-import { activeProfile, apiKinds, defaultLlmId, defaultRetry, httpUrl, type ApiKind, type ApiProfile } from '../../../shared/apis'
+import { defaultLlmId, defaultRetry, httpUrl, type ApiKind, type ApiProfile } from '../../../shared/apis'
 import { defaultLocalAgents, localAgentCatalog, type LocalAgentId, type LocalAgentProfile } from '../../../shared/agents'
 import { sensitivePhrases, type KernelState } from '../../../shared/kernel'
 import { settings, type SettingId } from '../settings/catalog'
@@ -20,14 +20,6 @@ const apiTabs: { id: ApiTabId; label: string; icon: LucideIcon; note: string }[]
   { id: 'retry', label: '重试策略', icon: RotateCcw, note: '一次请求失败后，按这里的次数和间隔再试。已经开始输出的回复不会重来，密钥错误也不会重试。' }
 ]
 
-const kindLabels: Record<ApiKind, string> = {
-  llm: 'LLM',
-  image: '生图',
-  decision: '决策',
-  embedding: '嵌入',
-  rerank: '重排'
-}
-
 const kindPlaceholders: Record<ApiKind, { url: string; model: string }> = {
   llm: { url: '例如 https://api.example.com', model: '例如模型名' },
   image: { url: '例如 https://api.example.com/v1', model: '例如画图模型' },
@@ -36,9 +28,17 @@ const kindPlaceholders: Record<ApiKind, { url: string; model: string }> = {
   rerank: { url: '例如 https://api.example.com/v1', model: '例如重排模型' }
 }
 
-export function SettingsPage({ settingId, onApiSaved }: { settingId: SettingId; onApiSaved?: (state: KernelState) => void }) {
+export function SettingsPage({
+  settingId,
+  onApiSaved,
+  onOpenApi
+}: {
+  settingId: SettingId
+  onApiSaved?: (state: KernelState) => void
+  onOpenApi?: () => void
+}) {
   const item = settings.find((entry) => entry.id === settingId) ?? settings[0]
-  if (item.id === 'general') return <GeneralSettings />
+  if (item.id === 'general') return <GeneralSettings onOpenApi={onOpenApi} />
   if (item.id === 'sensitive') return <SensitiveSettings />
   if (item.id === 'skills') return <SkillSettings />
   if (item.id === 'agents') return <AgentSettings />
@@ -46,54 +46,44 @@ export function SettingsPage({ settingId, onApiSaved }: { settingId: SettingId; 
   return <ApiSettings onApiSaved={onApiSaved} />
 }
 
-function GeneralSettings() {
-  const [current, setCurrent] = useState('DeepSeek · deepseek-chat')
-  const [saved, setSaved] = useState('LLM 1')
+function GeneralSettings({ onOpenApi }: { onOpenApi?: () => void }) {
+  const [hasKey, setHasKey] = useState(false)
   useEffect(() => {
     const bridge = window.guai
     if (!bridge) return
-    void bridge.getState().then((state) => {
-      const described = describeApis(state.apis ?? [])
-      setCurrent(described.current)
-      setSaved(described.saved)
-    })
+    void bridge.getState().then((state) => setHasKey(state.hasKey))
   }, [])
-  const rows = [
-    { title: '界面语言', detail: '窗口里的文字', extra: '中文' },
-    { title: '当前对话', detail: current, extra: '使用中' },
-    { title: '已保存的接口', detail: saved },
-    { title: '关闭窗口', detail: '关闭后 guai 退出' },
-    { title: '版本', detail: '这台电脑上的 guai', extra: '0.1.0' }
-  ]
   return (
     <div className={pageClass}>
       <h1 className="text-[22px] font-bold tracking-[-0.02em]">通用设置</h1>
-      <p className="mt-1 text-[13px] leading-6 text-muted">窗口行为，以及现在正在用的接口。</p>
+      <p className="mt-1 text-[13px] leading-6 text-muted">语言、密钥和版本。</p>
       <div className={`mt-6 max-w-[720px] ${groupClass}`}>
-        {rows.map((row, index) => (
-          <div key={row.title} className={`flex items-center gap-4 px-4 py-3.5 ${index > 0 ? 'border-t border-[#ececec]' : ''}`}>
-            <div className="min-w-0 flex-1">
-              <div className="text-[15px] font-semibold leading-5">{row.title}</div>
-              <div className="mt-0.5 truncate text-[13px] leading-5 text-muted">{row.detail}</div>
-            </div>
-            {row.extra ? <span className="shrink-0 text-[13px] text-muted">{row.extra}</span> : null}
+        <div className="flex items-center gap-4 px-4 py-3.5">
+          <div className="min-w-0 flex-1">
+            <div className="text-[15px] font-semibold leading-5">界面语言</div>
+            <div className="mt-0.5 text-[13px] leading-5 text-muted">窗口里的文字</div>
           </div>
-        ))}
+          <span className="shrink-0 text-[13px] text-muted">中文</span>
+        </div>
+        <div className="flex items-center gap-4 border-t border-[#ececec] px-4 py-3.5">
+          <div className="min-w-0 flex-1">
+            <div className="text-[15px] font-semibold leading-5">密钥</div>
+            <div className="mt-0.5 text-[13px] leading-5 text-muted">{hasKey ? '已保存在这台电脑上' : '还没保存'}</div>
+          </div>
+          <button type="button" onClick={onOpenApi} className="shrink-0 rounded-[6px] px-2 py-1 text-[13px] text-ink hover:bg-[#f3f3f3]">
+            去接口
+          </button>
+        </div>
+        <div className="flex items-center gap-4 border-t border-[#ececec] px-4 py-3.5">
+          <div className="min-w-0 flex-1">
+            <div className="text-[15px] font-semibold leading-5">版本</div>
+            <div className="mt-0.5 text-[13px] leading-5 text-muted">这台电脑上的 guai</div>
+          </div>
+          <span className="shrink-0 text-[13px] text-muted">0.1.0</span>
+        </div>
       </div>
     </div>
   )
-}
-
-function describeApis(apis: ApiProfile[]): { current: string; saved: string } {
-  const active = activeProfile(apis, 'llm')
-  const current = active ? `${active.name} · ${active.model}` : '还没有语言模型'
-  const parts = apiKinds
-    .map((kind) => {
-      const count = apis.filter((profile) => profile.kind === kind).length
-      return count > 0 ? `${kindLabels[kind]} ${count} 份` : ''
-    })
-    .filter((part) => part !== '')
-  return { current, saved: parts.join(' · ') || '还没有接口' }
 }
 
 function ApiSettings({ onApiSaved }: { onApiSaved?: (state: KernelState) => void }) {
@@ -531,7 +521,7 @@ function SkillSettings() {
   }, [])
   return (
     <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-8 pt-6 pb-10">
-      <h1 className="text-[22px] font-bold">Skills 设置</h1>
+      <h1 className="text-[22px] font-bold">技能</h1>
       <p className="mt-3 max-w-[65ch] text-[15px] leading-[1.85]">
         会话开始时只放入技能的名字和说明。工作区里的 SKILL.md 也会被扫到。正文要等模型点名再读。
       </p>

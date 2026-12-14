@@ -1,3 +1,5 @@
+import type { DebugPhase, PlanAction, SessionMode, TaskStatus } from '../../shared/mode'
+
 export type PatchLine = {
   kind: 'ctx' | 'add' | 'del'
   text: string
@@ -36,12 +38,27 @@ export type Turn = {
   commands?: CommandCard[]
 }
 
+export type PostTask = {
+  id: string
+  title: string
+  after: string[]
+  status?: TaskStatus
+  worktree?: string
+  branch?: string
+  stat?: string
+  detail?: string
+}
+
 export type Post = {
   id: string
   title: string
   excerpt: string
   date: string
   createdAt?: number
+  mode?: SessionMode
+  debugPhase?: DebugPhase | null
+  plan?: { planId: string; text: string; action: PlanAction | null } | null
+  tasks?: PostTask[]
   turns: Turn[]
 }
 

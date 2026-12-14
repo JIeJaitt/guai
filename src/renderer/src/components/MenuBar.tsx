@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ChevronLeft, ChevronRight, Menu, PanelLeft, Search } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Menu, PanelLeft } from 'lucide-react'
 import { captionButtonWidth, menuBarHeight, type WindowCommand } from '../../../shared/window'
 import type { NavId } from './Sidebar'
 
@@ -46,7 +46,7 @@ const menus: MenuDef[] = [
     id: 'file',
     label: '文件',
     items: [
-      { id: 'new', label: '新会话', shortcut: 'Ctrl+N' },
+      { id: 'new', label: '新对话', shortcut: 'Ctrl+N' },
       { id: 'open', label: '打开文件夹', shortcut: 'Ctrl+O' },
       { id: 'settings', label: '设置', shortcut: 'Ctrl+,' },
       'sep',
@@ -416,11 +416,6 @@ export function MenuBar({
           <IconButton label="前进" disabled={!canForward} onClick={onForward}>
             <ChevronRight {...icon} />
           </IconButton>
-          <div className="ml-1.5">
-            <IconButton label="搜索" filled onClick={onFocusSearch}>
-              <Search {...icon} />
-            </IconButton>
-          </div>
         </div>
         <div className="pointer-events-none max-w-[40vw] truncate px-3 text-center text-[14px] text-[#3a3a3a]">{title}</div>
         <div className="justify-self-end truncate pr-3 text-[12px] text-muted">{detail}</div>

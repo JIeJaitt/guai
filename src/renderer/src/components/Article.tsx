@@ -1,6 +1,8 @@
-import { Bug, ChevronDown, ListTree, MessageCircleQuestion, Paperclip, Plus, Terminal, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { Bug, ChevronDown, GitBranch, ListTree, MessageCircleQuestion, MessagesSquare, Paperclip, Plus, Terminal, X } from 'lucide-react'
+import { useEffect, useState, useRef } from 'react'
+import type { LucideIcon } from 'lucide-react'
 import { matchedSensitivePhrase } from '../../../shared/kernel'
+import type { PlanAction, SessionMode, TaskStatus } from '../../../shared/mode'
 import type { CommandCard, PatchLine, Post, Turn } from '../sample'
 
 const primaryButton =
@@ -21,9 +23,34 @@ type Props = {
   onPickFile: () => Promise<string | null>
   onDecide?: (proposalId: string, accept: boolean) => void
   gate?: { label: string; action: string; onAction: () => void } | null
+  mode: SessionMode
+  onMode: (mode: SessionMode) => void
+  modeNote?: string
+  onPlan?: (action: PlanAction, text: string) => void
+  onDebug?: (action: 'fixed' | 'open') => void
+  onTask?: (action: 'apply' | 'discard', taskId: string) => void
 }
 
-export function Article({ opened, draft, onDraft, onSend, onStop, busy, focusToken, model, onModel, onPickFile, onDecide, gate = null }: Props) {
+export function Article({
+  opened,
+  draft,
+  onDraft,
+  onSend,
+  onStop,
+  busy,
+  focusToken,
+  model,
+  onModel,
+  onPickFile,
+  onDecide,
+  gate = null,
+  mode,
+  onMode,
+  modeNote,
+  onPlan,
+  onDebug,
+  onTask
+}: Props) {
   if (opened) {
     return (
       <Detail
@@ -38,6 +65,12 @@ export function Article({ opened, draft, onDraft, onSend, onStop, busy, focusTok
         onPickFile={onPickFile}
         onDecide={onDecide}
         gate={gate}
+        mode={mode}
+        onMode={onMode}
+        modeNote={modeNote}
+        onPlan={onPlan}
+        onDebug={onDebug}
+        onTask={onTask}
       />
     )
   }
@@ -53,6 +86,9 @@ export function Article({ opened, draft, onDraft, onSend, onStop, busy, focusTok
       onModel={onModel}
       onPickFile={onPickFile}
       gate={gate}
+      mode={mode}
+      onMode={onMode}
+      modeNote={modeNote}
     />
   )
 }
@@ -67,7 +103,10 @@ function Feed({
   model,
   onModel,
   onPickFile,
-  gate
+  gate,
+  mode,
+  onMode,
+  modeNote
 }: {
   draft: string
   onDraft: (value: string) => void
@@ -79,6 +118,9 @@ function Feed({
   onModel: (model: string) => void
   onPickFile: () => Promise<string | null>
   gate: { label: string; action: string; onAction: () => void } | null
+  mode: SessionMode
+  onMode: (mode: SessionMode) => void
+  modeNote?: string
 }) {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -104,6 +146,9 @@ function Feed({
           model={model}
           onModel={onModel}
           onPickFile={onPickFile}
+          mode={mode}
+          onMode={onMode}
+          modeNote={modeNote}
         />
       </div>
     </div>
@@ -121,7 +166,13 @@ function Detail({
   onModel,
   onPickFile,
   onDecide,
-  gate
+  gate,
+  mode,
+  onMode,
+  modeNote,
+  onPlan,
+  onDebug,
+  onTask
 }: {
   post: Post
   draft: string
@@ -134,6 +185,12 @@ function Detail({
   onPickFile: () => Promise<string | null>
   onDecide?: (proposalId: string, accept: boolean) => void
   gate: { label: string; action: string; onAction: () => void } | null
+  mode: SessionMode
+  onMode: (mode: SessionMode) => void
+  modeNote?: string
+  onPlan?: (action: PlanAction, text: string) => void
+  onDebug?: (action: 'fixed' | 'open') => void
+  onTask?: (action: 'apply' | 'discard', taskId: string) => void
 }) {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -142,6 +199,9 @@ function Detail({
           {post.turns.map((turn, index) => (
             <TurnBlock key={turn.id} turn={turn} waiting={Boolean(busy) && index === post.turns.length - 1} onDecide={onDecide} />
           ))}
+          {post.mode === 'plan' && !busy ? <PlanBox post={post} onPlan={onPlan} /> : null}
+          {post.debugPhase === 'fix' && !busy ? <DebugBox onDebug={onDebug} /> : null}
+          {post.tasks && post.tasks.length > 0 ? <TaskList tasks={post.tasks} onTask={onTask} /> : null}
         </div>
       </div>
       <div className="shrink-0 border-t border-line px-4 py-3">
@@ -153,7 +213,19 @@ function Detail({
             </button>
           </div>
         ) : null}
-        <Composer draft={draft} onDraft={onDraft} onSend={onSend} onStop={onStop} busy={busy} model={model} onModel={onModel} onPickFile={onPickFile} />
+        <Composer
+          draft={draft}
+          onDraft={onDraft}
+          onSend={onSend}
+          onStop={onStop}
+          busy={busy}
+          model={model}
+          onModel={onModel}
+          onPickFile={onPickFile}
+          mode={mode}
+          onMode={onMode}
+          modeNote={modeNote}
+        />
       </div>
     </div>
   )
@@ -175,9 +247,13 @@ function TurnBlock({
       <div className="text-[13px] text-muted">{turn.role === 'user' ? '你' : 'guai'}</div>
       {turn.text ? <p className="mt-1 text-[15px] leading-[1.85] whitespace-pre-wrap">{turn.text}</p> : null}
       {waiting && quiet ? <p className="mt-1 text-[15px] text-muted">…</p> : null}
-      {turn.tools?.map((tool, index) => (
-        <ToolBlock key={`${tool.name}-${index}`} name={tool.name} detail={tool.detail} body={tool.body} />
-      ))}
+      {turn.tools && turn.tools.length > 0 ? (
+        <div className="my-3 border-l border-line">
+          {turn.tools.map((tool, index) => (
+            <ToolBlock key={`${tool.name}-${index}`} name={tool.name} detail={tool.detail} body={tool.body} />
+          ))}
+        </div>
+      ) : null}
       {patches.map((patch) => (
         <Patch
           key={patch.proposalId ?? patch.path}
@@ -197,13 +273,14 @@ function TurnBlock({
 function ToolBlock({ name, detail, body }: { name: string; detail: string; body: string }) {
   const [open, setOpen] = useState(false)
   return (
-    <div className="my-3 overflow-hidden rounded-[6px] border border-line">
-      <button type="button" onClick={() => setOpen((value) => !value)} className="flex w-full items-center gap-2 px-3 py-2 text-left text-[13px]">
-        <span className="font-bold text-ink">{name}</span>
-        <span className="truncate text-muted">{detail}</span>
-        <span className="ml-auto text-muted">{open ? '收起' : '展开'}</span>
+    <div className="relative pl-4">
+      <span className="absolute top-2 left-0 h-1.5 w-1.5 rounded-full bg-[#232326]" />
+      <button type="button" onClick={() => setOpen((value) => !value)} className="flex w-full items-baseline gap-2 py-1 text-left text-[13px]">
+        <span className="font-semibold text-ink">{name}</span>
+        <span className="min-w-0 flex-1 truncate text-muted">{detail}</span>
+        <span className="shrink-0 text-muted">{open ? '收起' : '过程'}</span>
       </button>
-      {open ? <pre className="overflow-x-auto border-t border-line bg-[#f7fbfc] px-3 py-2 font-mono text-[13px] leading-6">{body}</pre> : null}
+      {open ? <pre className="mb-2 overflow-x-auto rounded-[8px] bg-[#f7f8f8] px-3 py-2 font-mono text-[13px] leading-6">{body}</pre> : null}
     </div>
   )
 }
@@ -221,9 +298,14 @@ function CommandBlock({
   }, [command.status])
   const phrase = command.sensitive ? command.phrase || matchedSensitivePhrase(command.command) : null
   const askingAgain = command.status === 'confirm'
+  const waiting = command.status === 'pending' || askingAgain
   return (
-    <div className="my-3 overflow-hidden rounded-[6px] border border-line">
-      <div className="overflow-x-auto border-b border-line px-3 py-2 font-mono text-[13px] text-muted">{command.command}</div>
+    <div className="my-3 overflow-hidden rounded-[10px] border border-line bg-card">
+      <div className="px-3 pt-3">
+        <div className="text-[15px] font-semibold">{waiting ? (askingAgain ? '仍要运行这条命令？' : '运行这条命令？') : '命令'}</div>
+        {waiting ? <p className="mt-1 text-[13px] leading-6 text-muted">点运行才会执行。点不跑就停在这里。</p> : null}
+      </div>
+      <div className="overflow-x-auto px-3 py-2 font-mono text-[13px] text-muted">{command.command}</div>
       {askingAgain ? (
         <p className="px-3 pt-2 text-[13px] text-coral">再确认一次。这条命令包含 {phrase ?? '敏感词'}。</p>
       ) : phrase ? (
@@ -231,7 +313,7 @@ function CommandBlock({
       ) : null}
       {!phrase && command.sensitive ? <p className="px-3 pt-2 text-[13px] text-coral">这条命令命中了敏感词。运行后还会再确认一次。</p> : null}
       {(command.status === 'pending' || askingAgain) && onDecide ? (
-        <div className="flex gap-2 px-3 py-2">
+        <div className="flex justify-end gap-2 border-t border-line px-3 py-2">
           <button
             type="button"
             disabled={locked}
@@ -281,9 +363,14 @@ function Patch({
   onDecide?: (accept: boolean) => void
 }) {
   const [locked, setLocked] = useState(false)
+  const waiting = status === 'pending'
   return (
-    <div className="my-3 overflow-hidden rounded-[6px] border border-line">
-      <div className="border-b border-line px-3 py-2 font-mono text-[13px] text-muted">{path}</div>
+    <div className="my-3 overflow-hidden rounded-[10px] border border-line bg-card">
+      <div className="px-3 pt-3">
+        <div className="text-[15px] font-semibold">{waiting ? '写入这个文件？' : '文件'}</div>
+        {waiting ? <p className="mt-1 text-[13px] leading-6 text-muted">点写入才会改这个文件。点不改就留在原地。</p> : null}
+      </div>
+      <div className="px-3 py-2 font-mono text-[13px] text-muted">{path}</div>
       <pre className="overflow-x-auto bg-[#f7fbfc] px-3 py-2 font-mono text-[13px] leading-6">
         {lines.map((line, index) => (
           <div key={index} className={line.kind === 'add' ? 'bg-[#e9f8ef] text-add' : line.kind === 'del' ? 'bg-[#fdecec] text-coral' : ''}>
@@ -293,7 +380,7 @@ function Patch({
         ))}
       </pre>
       {status === 'pending' && onDecide ? (
-        <div className="flex gap-2 border-t border-line px-3 py-2">
+        <div className="flex justify-end gap-2 border-t border-line px-3 py-2">
           <button
             type="button"
             disabled={locked}
@@ -324,11 +411,120 @@ function Patch({
   )
 }
 
-const composerModes = [
-  { id: 'plan', label: '计划', hint: '先写出做法，先不改文件', prefix: '先写出做法，确认后再改文件。\n', icon: ListTree },
-  { id: 'debug', label: '调试', hint: '找出原因，先不改文件', prefix: '找出原因，先不要改文件。\n', icon: Bug },
-  { id: 'ask', label: '询问', hint: '只回答，不改文件也不跑命令', prefix: '只回答问题，不要改文件，也不要跑命令。\n', icon: MessageCircleQuestion }
-] as const
+const composerModes: { id: SessionMode; label: string; hint: string; icon: LucideIcon }[] = [
+  { id: 'agent', label: '现有', hint: '可以改文件，也可以跑命令', icon: MessagesSquare },
+  { id: 'ask', label: '询问', hint: '只回答，不改文件也不跑命令', icon: MessageCircleQuestion },
+  { id: 'plan', label: '计划', hint: '先写出做法，先不改文件', icon: ListTree },
+  { id: 'debug', label: '调试', hint: '找出原因，先不改文件', icon: Bug },
+  { id: 'multitask', label: '多任务', hint: '各自在独立检出里做，做完再拿回来', icon: GitBranch }
+]
+
+function latestGuaiText(post: Post): string {
+  for (let index = post.turns.length - 1; index >= 0; index -= 1) {
+    const turn = post.turns[index]
+    if (turn?.role === 'guai' && turn.text.trim() !== '') return turn.text
+  }
+  return ''
+}
+
+function planSeed(post: Post): string {
+  if (post.plan?.action === 'revise' && post.plan.text) return post.plan.text
+  return latestGuaiText(post) || post.plan?.text || ''
+}
+
+function PlanBox({ post, onPlan }: { post: Post; onPlan?: (action: PlanAction, text: string) => void }) {
+  const seed = planSeed(post)
+  const [text, setText] = useState(seed)
+  const [seedKey, setSeedKey] = useState('')
+  useEffect(() => {
+    const nextKey = `${post.id}:${post.turns.length}:${post.plan?.planId ?? ''}:${post.plan?.action ?? ''}:${latestGuaiText(post).length}`
+    if (nextKey === seedKey) return
+    setSeedKey(nextKey)
+    setText(planSeed(post))
+  }, [post, seedKey])
+  return (
+    <div className="rounded-[6px] border border-line px-3 py-3">
+      <div className="text-[13px] text-muted">计划</div>
+      <textarea
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+        rows={8}
+        className="mt-2 max-h-80 min-h-[120px] w-full resize-y rounded-[6px] border border-line bg-card px-3 py-2 text-[15px] leading-7 text-ink"
+      />
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button type="button" disabled={text.trim() === ''} onClick={() => onPlan?.('build-here', text)} className={primaryButton}>
+          在这里做
+        </button>
+        <button type="button" disabled={text.trim() === ''} onClick={() => onPlan?.('build-apart', text)} className={quietButton}>
+          分开做
+        </button>
+        <button type="button" disabled={text.trim() === ''} onClick={() => onPlan?.('revise', text)} className={quietButton}>
+          再改
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function DebugBox({ onDebug }: { onDebug?: (action: 'fixed' | 'open') => void }) {
+  return (
+    <div className="flex flex-wrap gap-2">
+      <button type="button" onClick={() => onDebug?.('open')} className={quietButton}>
+        仍有问题
+      </button>
+      <button type="button" onClick={() => onDebug?.('fixed')} className={primaryButton}>
+        修好了
+      </button>
+    </div>
+  )
+}
+
+function taskStatusLabel(status?: TaskStatus): string {
+  if (status === 'running') return '进行中'
+  if (status === 'done') return '已完成'
+  if (status === 'failed') return '失败'
+  if (status === 'applied') return '已拿回'
+  if (status === 'discarded') return '已丢掉'
+  return '等待'
+}
+
+function TaskList({
+  tasks,
+  onTask
+}: {
+  tasks: NonNullable<Post['tasks']>
+  onTask?: (action: 'apply' | 'discard', taskId: string) => void
+}) {
+  return (
+    <div className="rounded-[6px] border border-line px-3 py-3">
+      <p className="text-[13px] leading-6 text-muted">子任务从 HEAD 开始，不包含打开文件夹里未提交的修改。批准不是沙箱。</p>
+      <div className="mt-2 flex flex-col gap-3">
+        {tasks.map((task) => (
+          <div key={task.id} className="border-t border-line pt-2">
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="text-[15px]">{task.title}</span>
+              <span className="shrink-0 text-[13px] text-muted">{taskStatusLabel(task.status)}</span>
+            </div>
+            {task.stat ? <p className="mt-1 font-mono text-[13px] text-muted">{task.stat}</p> : null}
+            {task.detail ? <p className="mt-1 text-[13px] text-muted">{task.detail}</p> : null}
+            {task.status === 'done' || task.status === 'running' || task.status === 'failed' || task.status === 'applied' ? (
+              <div className="mt-2 flex gap-2">
+                {task.status === 'done' ? (
+                  <button type="button" onClick={() => onTask?.('apply', task.id)} className={primaryButton}>
+                    拿回来
+                  </button>
+                ) : null}
+                <button type="button" onClick={() => onTask?.('discard', task.id)} className={quietButton}>
+                  丢掉
+                </button>
+              </div>
+            ) : null}
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
 
 const modelChoices = ['deepseek-chat', 'deepseek-reasoner']
 
@@ -341,7 +537,10 @@ function Composer({
   focusToken,
   model,
   onModel,
-  onPickFile
+  onPickFile,
+  mode,
+  onMode,
+  modeNote
 }: {
   draft: string
   onDraft: (value: string) => void
@@ -352,6 +551,9 @@ function Composer({
   model: string
   onModel: (model: string) => void
   onPickFile: () => Promise<string | null>
+  mode: SessionMode
+  onMode: (mode: SessionMode) => void
+  modeNote?: string
 }) {
   const field = useRef<HTMLTextAreaElement>(null)
   const formRef = useRef<HTMLFormElement>(null)
@@ -385,19 +587,7 @@ function Composer({
     window.setTimeout(() => field.current?.focus(), 0)
   }
 
-  const activeMode = composerModes.find((mode) => draft.startsWith(mode.prefix)) ?? null
-
-  function useMode(prefix: string) {
-    const current = composerModes.find((mode) => draft.startsWith(mode.prefix))
-    const body = current ? draft.slice(current.prefix.length) : draft
-    writeDraft(body.startsWith(prefix) ? body : `${prefix}${body}`)
-    setMenu(null)
-  }
-
-  function clearMode() {
-    if (!activeMode) return
-    onDraft(draft.slice(activeMode.prefix.length))
-  }
+  const activeMode = composerModes.find((item) => item.id === mode) ?? composerModes[0]
 
   async function attachFile() {
     setMenu(null)
@@ -437,6 +627,7 @@ function Composer({
         placeholder="写下来…"
         className="max-h-40 min-h-[56px] w-full resize-none bg-transparent text-[15px] leading-7 text-ink placeholder:text-muted"
       />
+      {modeNote ? <p className="text-[13px] leading-6 text-muted">{modeNote}</p> : null}
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1">
           <button
@@ -449,17 +640,17 @@ function Composer({
           >
             <Plus size={18} strokeWidth={1.7} />
           </button>
-          {activeMode ? (
-            <button
-              type="button"
-              aria-label={`退出${activeMode.label}`}
-              onClick={clearMode}
-              className="flex h-7 max-w-[140px] items-center gap-1 rounded-[6px] bg-[#f2f2f2] px-2 text-[13px] text-ink"
-            >
-              <span className="truncate">{activeMode.label}</span>
-              <X size={12} strokeWidth={1.8} />
-            </button>
-          ) : null}
+          <button
+            type="button"
+            aria-label={mode === 'agent' ? '当前模式现有' : `退出${activeMode.label}`}
+            onClick={() => {
+              if (mode !== 'agent') onMode('agent')
+            }}
+            className="flex h-7 max-w-[140px] items-center gap-1 rounded-[6px] bg-[#f2f2f2] px-2 text-[13px] text-ink"
+          >
+            <span className="truncate">{activeMode.label}</span>
+            {mode !== 'agent' ? <X size={12} strokeWidth={1.8} /> : null}
+          </button>
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -485,20 +676,23 @@ function Composer({
       </div>
       {menu === 'plus' ? (
         <div role="menu" aria-label="追加" className="absolute bottom-full left-3 z-20 mb-2 w-[280px] rounded-[10px] border border-line bg-card py-1 shadow-[0_8px_24px_rgba(0,0,0,0.08)]">
-          {composerModes.map((mode) => {
-            const Icon = mode.icon
+          {composerModes.map((item) => {
+            const Icon = item.icon
             return (
               <button
-                key={mode.id}
+                key={item.id}
                 type="button"
                 role="menuitem"
-                onClick={() => useMode(mode.prefix)}
-                className="flex w-full items-start gap-2 px-3 py-2 text-left hover:bg-[#f2f2f2]"
+                onClick={() => {
+                  onMode(item.id)
+                  setMenu(null)
+                }}
+                className={`flex w-full items-start gap-2 px-3 py-2 text-left hover:bg-[#f2f2f2] ${item.id === mode ? 'font-bold' : ''}`}
               >
                 <Icon size={16} strokeWidth={1.7} className="mt-0.5 shrink-0" />
                 <span>
-                  <span className="block text-[15px]">{mode.label}</span>
-                  <span className="block text-[13px] text-muted">{mode.hint}</span>
+                  <span className="block text-[15px]">{item.label}</span>
+                  <span className="block text-[13px] text-muted">{item.hint}</span>
                 </span>
               </button>
             )

@@ -33,7 +33,7 @@ body {
 }
 
 :focus-visible {
-  outline: 2px solid #1a6a84;
+  outline: 2px solid #2c2c2c;
   outline-offset: 2px;
 }
 
@@ -45,6 +45,43 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .press {
+    transition: none;
+  }
+}
+
+.pane-split {
+  width: 6px;
+  flex: none;
+  cursor: col-resize;
+  position: relative;
+  z-index: 5;
+}
+
+.pane-split::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 2px;
+  background: transparent;
+  transition-property: background-color;
+  transition-duration: 160ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pane-split:hover::after,
+.pane-split[data-active='true']::after {
+  background: #bdbdbd;
+}
+
+body.pane-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pane-split::after {
     transition: none;
   }
 }

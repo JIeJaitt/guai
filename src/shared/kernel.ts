@@ -1,5 +1,6 @@
 import type { ApiProfile, RetryPolicy } from './apis'
 import type { LocalAgentProfile } from './agents'
+import type { DebugPhase, PlanAction, SessionMode, TaskSpec, TaskStatus } from './mode'
 
 export type { ApiProfile, RetryPolicy } from './apis'
 export type { LocalAgentProfile } from './agents'
@@ -48,7 +49,7 @@ export type KernelState = {
   retry: RetryPolicy
 }
 
-export type KernelResult = { ok: true; queued?: boolean } | { ok: false; message: string }
+export type KernelResult = { ok: true; queued?: boolean; message?: string; stopped?: boolean } | { ok: false; message: string }
 
 export type UsageTotals = {
   promptTokens: number
@@ -122,6 +123,24 @@ export type KernelEvent =
       exitCode?: number
     }
   | { type: 'error'; postId: string; turnId: string; message: string }
+  | { type: 'mode'; postId: string; mode: SessionMode; note?: string }
+  | { type: 'plan'; postId: string; planId: string; text: string }
+  | { type: 'plan-resolved'; postId: string; planId: string; action: PlanAction }
+  | { type: 'debug'; postId: string; phase: DebugPhase }
+  | { type: 'tasks'; postId: string; tasks: TaskSpec[] }
+  | {
+      type: 'task'
+      postId: string
+      taskId: string
+      title: string
+      worktree: string
+      branch: string
+      status: TaskStatus
+      base?: string
+      stat?: string
+      detail?: string
+      childId?: string
+    }
   | { type: 'summary'; postId: string; summaryId: string; text: string; keepTurnIds: string[] }
   | {
       type: 'usage'
