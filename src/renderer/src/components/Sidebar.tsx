@@ -1,5 +1,5 @@
 import { ArrowLeft, CircleHelp, FolderClosed, Plus, Search, Settings, Sparkles } from 'lucide-react'
-import { useState, type RefObject } from 'react'
+import { useEffect, useState, type RefObject } from 'react'
 import type { Post } from '../sample'
 import { settings, type SettingId } from '../settings/catalog'
 
@@ -84,13 +84,14 @@ export function Sidebar({
   fluid
 }: Props) {
   const [helpOpen, setHelpOpen] = useState(false)
+  const narrow = useNarrow()
   const readySettings = readySettingIds.map((id) => settings.find((item) => item.id === id)).filter((item) => item !== undefined)
   const laterSettings = settings.filter((item) => !readySettingIds.includes(item.id))
 
   if (settingsOpen) {
     return (
       <aside
-        style={fluid ? undefined : { width, flexBasis: width }}
+        style={fluid && narrow ? undefined : { width, flexBasis: width }}
         className="flex h-full shrink-0 flex-col border-r border-line bg-aside max-[760px]:h-auto max-[760px]:max-h-[42%] max-[760px]:w-full max-[760px]:min-h-0 max-[760px]:flex-none max-[760px]:border-r-0 max-[760px]:border-b"
       >
         <div className="flex items-center gap-2 px-3 pt-4 pb-2">
@@ -256,6 +257,17 @@ function HistoryList({
       })}
     </ul>
   )
+}
+
+function useNarrow(): boolean {
+  const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 760px)').matches)
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 760px)')
+    const apply = () => setNarrow(media.matches)
+    media.addEventListener('change', apply)
+    return () => media.removeEventListener('change', apply)
+  }, [])
+  return narrow
 }
 
 function folderName(path: string): string {

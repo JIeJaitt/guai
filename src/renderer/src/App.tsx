@@ -657,7 +657,7 @@ export default function App() {
         }}
         onNavigate={navigate}
       />
-      <div className={`flex min-h-0 flex-1 ${settingsOpen ? 'max-[760px]:flex-col' : ''}`}>
+      <div className={`flex min-h-0 flex-1 ${settingsOpen ? 'settings-stack max-[760px]:flex-col' : ''}`}>
         {sidebarOpen ? <Sidebar
           width={paneWidth.sidebar}
           fluid={settingsOpen}
@@ -856,9 +856,11 @@ function clampPane(value: number, min: number, max: number): number {
 
 function fitPanes(sidebarPref: number, panelPref: number, showSidebar: boolean, showPanel: boolean): { sidebar: number; panel: number } {
   const centerMin = 320
+  const splitter = 6
   let sidebar = showSidebar ? clampPane(sidebarPref, 200, 520) : 0
   let panel = showPanel ? clampPane(panelPref, 240, 720) : 0
-  let overflow = sidebar + panel + centerMin - window.innerWidth
+  const chrome = (showSidebar ? splitter : 0) + (showPanel ? splitter : 0)
+  let overflow = sidebar + panel + chrome + centerMin - window.innerWidth
   if (overflow > 0 && panel > 0) {
     const cut = Math.min(overflow, Math.max(0, panel - 240))
     panel -= cut
@@ -922,8 +924,10 @@ function PaneSplit({
       onDoubleClick={onReset}
       onKeyDown={(event) => {
         const step = event.shiftKey ? 32 : 16
-        if (event.key === 'ArrowLeft') onChange(clampPane(value + (invert ? step : -step), min, max))
-        if (event.key === 'ArrowRight') onChange(clampPane(value + (invert ? -step : step), min, max))
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+        event.preventDefault()
+        const delta = event.key === 'ArrowRight' ? step : -step
+        onChange(clampPane(value + (invert ? -delta : delta), min, max))
       }}
     />
   )
