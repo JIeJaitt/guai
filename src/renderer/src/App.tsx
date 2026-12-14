@@ -1,24 +1,16 @@
 import { ChevronDown, Clock } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Article } from './components/Article'
 import { Heatmap } from './components/Heatmap'
 import { Logo } from './components/Logo'
 import { Rail } from './components/Rail'
 import { Sidebar, type NavId } from './components/Sidebar'
 import { SettingsPage } from './components/SettingsPage'
-import { posts as seedPosts, type Post, type Turn } from './sample'
+import { posts as seedPosts, type FilePatch, type Post, type Turn } from './sample'
 import type { SettingId } from './settings/catalog'
+import type { KernelEvent } from '../../shared/kernel'
 
-const pages: Record<Exclude<NavId, 'home' | 'new'>, { title: string; body: string }> = {
-  workspace: {
-    title: '工作区',
-    body: '当前目录是 D:\\Work\\guai。内核接上之后，从这里打开要交给 guai 的文件夹。'
-  },
-  skills: {
-    title: '技能',
-    body: '还没有技能。仓库里的 SKILL.md 之后会列在这里。'
-  }
-}
+const seedIds = new Set(seedPosts.map((post) => post.id))
 
 export default function App() {
   const [nav, setNav] = useState<NavId>('home')
@@ -29,9 +21,104 @@ export default function App() {
   const [calendarOpen, setCalendarOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingId, setSettingId] = useState<SettingId>('api')
+  const [workspace, setWorkspace] = useState<string | null>(null)
+  const [workspaceHint, setWorkspaceHint] = useState('')
+  const [hasKey, setHasKey] = useState(false)
+  const [model, setModel] = useState('deepseek-chat')
+  const [busy, setBusy] = useState(false)
 
   const visible = list.filter((post) => post.title.includes(query.trim()) || post.excerpt.includes(query.trim()))
   const opened = list.find((post) => post.id === openedId) ?? null
+
+  useEffect(() => {
+    const bridge = window.guai
+    if (!bridge) return
+    void bridge.getState().then((state) => {
+      setWorkspace(state.workspace)
+      setHasKey(state.hasKey)
+      setModel(state.model)
+    })
+    return bridge.onEvent(applyEvent)
+  }, [])
+
+  function applyEvent(event: KernelEvent) {
+    if (event.type === 'done') {
+      setBusy(false)
+      return
+    }
+    if (event.type === 'proposal-resolved') {
+      setList((items) =>
+        items.map((post) => ({
+          ...post,
+          turns: post.turns.map((turn) => ({
+            ...turn,
+            patch:
+              turn.patch?.proposalId === event.proposalId && turn.patch ? { ...turn.patch, status: event.status } : turn.patch,
+            patches: turn.patches?.map((patch) =>
+              patch.proposalId === event.proposalId ? { ...patch, status: event.status } : patch
+            )
+          }))
+        }))
+      )
+      return
+    }
+    if (event.type === 'command-resolved') {
+      setList((items) =>
+        items.map((post) => ({
+          ...post,
+          turns: post.turns.map((turn) => ({
+            ...turn,
+            commands: turn.commands?.map((command) =>
+              command.proposalId === event.proposalId
+                ? { ...command, status: event.status, output: event.output, exitCode: event.exitCode }
+                : command
+            )
+          }))
+        }))
+      )
+      return
+    }
+    setList((items) =>
+      items.map((post) => {
+        if (!('postId' in event) || post.id !== event.postId) return post
+        return {
+          ...post,
+          turns: post.turns.map((turn) => {
+            if (turn.id !== event.turnId) return turn
+            if (event.type === 'delta') return { ...turn, text: turn.text + event.text }
+            if (event.type === 'tool') {
+              return { ...turn, tools: [...(turn.tools ?? []), { name: event.name, detail: event.detail, body: event.body }] }
+            }
+            if (event.type === 'proposal') {
+              const patch: FilePatch = {
+                path: event.path,
+                lines: event.lines,
+                proposalId: event.proposalId,
+                status: 'pending'
+              }
+              return { ...turn, patches: [...(turn.patches ?? []), patch] }
+            }
+            if (event.type === 'command') {
+              return {
+                ...turn,
+                commands: [
+                  ...(turn.commands ?? []),
+                  {
+                    proposalId: event.proposalId,
+                    command: event.command,
+                    sensitive: event.sensitive,
+                    status: 'pending' as const
+                  }
+                ]
+              }
+            }
+            if (event.type === 'error') return { ...turn, text: turn.text ? `${turn.text}\n${event.message}` : event.message }
+            return turn
+          })
+        }
+      })
+    )
+  }
 
   function navigate(id: NavId) {
     setNav(id)
@@ -48,37 +135,85 @@ export default function App() {
     setCalendarOpen(false)
   }
 
-  function send() {
-    const text = draft.trim()
-    if (text === '') return
-    const userTurn: Turn = { id: crypto.randomUUID(), role: 'user', text }
-    const reply: Turn = {
-      id: crypto.randomUUID(),
-      role: 'guai',
-      text: '界面已经在了。内核还没接上，这句话先留在这张卡片里。'
+  async function chooseWorkspace() {
+    const bridge = window.guai
+    if (!bridge) return
+    const result = await bridge.chooseWorkspace()
+    if (result.message) setWorkspaceHint(result.message)
+    if (result.path) {
+      setWorkspace(result.path)
+      setWorkspaceHint('')
     }
-    if (opened) {
-      setList((items) =>
-        items.map((post) => (post.id === opened.id ? { ...post, turns: [...post.turns, userTurn, reply] } : post))
-      )
-    } else {
-      const id = crypto.randomUUID()
+  }
+
+  async function send() {
+    const text = draft.trim()
+    if (text === '' || busy) return
+    const bridge = window.guai
+    if (!bridge) return
+    if (!workspace) {
+      setNav('workspace')
+      setWorkspaceHint('先选一个文件夹。读文件和改文件都会落在那里。')
+      setOpenedId(null)
+      return
+    }
+    if (!hasKey) {
+      openSettings()
+      return
+    }
+
+    const userTurn: Turn = { id: crypto.randomUUID(), role: 'user', text }
+    const turnId = crypto.randomUUID()
+    const reply: Turn = { id: turnId, role: 'guai', text: '' }
+    const fresh = !opened || seedIds.has(opened.id)
+    const postId = fresh ? crypto.randomUUID() : opened.id
+    if (fresh) {
       const post: Post = {
-        id,
+        id: postId,
         title: text.slice(0, 18),
         excerpt: text,
         date: '刚刚',
         comments: '1 条',
         views: '1',
-        turns: [
-          userTurn,
-          reply
-        ]
+        turns: [userTurn, reply]
       }
       setList((items) => [post, ...items])
-      setOpenedId(id)
+      setOpenedId(postId)
+    } else {
+      setList((items) => items.map((post) => (post.id === postId ? { ...post, turns: [...post.turns, userTurn, reply] } : post)))
     }
     setDraft('')
+    setBusy(true)
+    const result = await bridge.send({ postId, turnId, text })
+    if (!result.ok) {
+      setList((items) =>
+        items.map((post) =>
+          post.id === postId
+            ? {
+                ...post,
+                turns: post.turns.map((turn) => (turn.id === turnId && turn.text === '' ? { ...turn, text: result.message } : turn))
+              }
+            : post
+        )
+      )
+      setBusy(false)
+    }
+  }
+
+  async function decide(proposalId: string, accept: boolean) {
+    const result = await window.guai?.decide({ proposalId, accept })
+    if (result && !result.ok) {
+      setList((items) =>
+        items.map((post) => ({
+          ...post,
+          turns: post.turns.map((turn) =>
+            turn.patch?.proposalId === proposalId && turn.patch?.status === 'pending'
+              ? { ...turn, text: turn.text ? `${turn.text}\n${result.message}` : result.message }
+              : turn
+          )
+        }))
+      )
+    }
   }
 
   const browsing = nav === 'home' || nav === 'new'
@@ -108,7 +243,9 @@ export default function App() {
             className="h-[32px] w-[220px] rounded-full border border-white/80 bg-[#f4f7f8] px-4 text-[13px] outline-none placeholder:text-[#b0b0b0]"
           />
         </div>
-        <div className="flex w-[240px] shrink-0 items-center justify-end pr-4 text-[13px] text-[#8a8a8a]">DeepSeek · 刚刚</div>
+        <div className="flex w-[240px] shrink-0 items-center justify-end truncate pr-4 text-[13px] text-[#8a8a8a]">
+          {model} · {workspace ? '文件夹已选' : '未选文件夹'}
+        </div>
         <div className="w-[138px] shrink-0" />
       </header>
       {calendarOpen ? (
@@ -131,20 +268,53 @@ export default function App() {
         />
         <div className="flex min-h-0 min-w-0 flex-1 overflow-y-auto">
           {settingsOpen ? (
-            <SettingsPage settingId={settingId} />
+            <SettingsPage
+              settingId={settingId}
+              onApiSaved={(state) => {
+                setHasKey(state.hasKey)
+                setModel(state.model)
+              }}
+            />
+          ) : nav === 'workspace' && !opened ? (
+            <WorkspacePage path={workspace} hint={workspaceHint} onChoose={() => void chooseWorkspace()} />
           ) : browsing ? (
-            <Article posts={visible} opened={opened} onOpen={setOpenedId} draft={draft} onDraft={setDraft} onSend={send} />
+            <Article
+              posts={visible}
+              opened={opened}
+              onOpen={setOpenedId}
+              draft={draft}
+              onDraft={setDraft}
+              onSend={() => void send()}
+              busy={busy}
+              onDecide={(proposalId, accept) => void decide(proposalId, accept)}
+            />
           ) : (
             <div className="min-w-0 flex-1 px-7 pt-6">
-              <h1 className="text-[22px] font-bold">{pages[nav].title}</h1>
+              <h1 className="text-[22px] font-bold">技能</h1>
               <article className="mt-4 rounded-[6px] bg-card px-5 py-4 text-[15px] leading-[1.85] shadow-[0_1px_3px_rgba(0,0,0,0.05)]">
-                {pages[nav].body}
+                还没有技能。仓库里的 SKILL.md 之后会列在这里。
               </article>
             </div>
           )}
           {settingsOpen ? null : <Rail />}
         </div>
       </div>
+    </div>
+  )
+}
+
+function WorkspacePage({ path, hint, onChoose }: { path: string | null; hint: string; onChoose: () => void }) {
+  return (
+    <div className="min-w-0 flex-1 px-7 pt-6">
+      <h1 className="text-[22px] font-bold">工作区</h1>
+      <article className="mt-4 rounded-[6px] bg-card px-5 py-4 text-[15px] leading-[1.85] shadow-[0_1px_3px_rgba(0,0,0,0.05)]">
+        <p>{path ? '读文件和改文件都落在这个文件夹里。' : '还没有文件夹。选一个之后，读文件和改文件都落在那里。'}</p>
+        {path ? <p className="mt-2 font-mono text-[13px] break-all text-[#5d7680]">{path}</p> : null}
+        {hint ? <p className="mt-2 text-[14px] text-[#8a8a8a]">{hint}</p> : null}
+        <button type="button" onClick={onChoose} className="mt-4 h-8 rounded-[4px] bg-[#6aa8c2] px-4 text-[13px] text-white">
+          选择文件夹
+        </button>
+      </article>
     </div>
   )
 }

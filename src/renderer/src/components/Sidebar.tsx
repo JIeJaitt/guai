@@ -117,7 +117,7 @@ export function Sidebar({ current, settingsOpen, settingId, onNavigate, onOpenSe
       </div>
       {helpOpen ? (
         <div className="absolute right-3 bottom-14 z-10 w-[188px] rounded-[6px] bg-card px-3 py-2 text-[13px] leading-6 text-ink shadow-[0_1px_3px_rgba(0,0,0,0.08)]">
-          在首页写下要做的事。点开头图或卡片，可以看这一次会话。
+          先在工作区选一个文件夹，再在首页写下要做的事。改文件要点写入，跑命令要点运行。
         </div>
       ) : null}
     </aside>

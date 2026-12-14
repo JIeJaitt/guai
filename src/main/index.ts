@@ -1,5 +1,6 @@
 import { app, BrowserWindow, nativeImage, shell } from 'electron'
 import { join } from 'path'
+import { registerKernel } from './ipc'
 
 const iconPath = join(__dirname, '../../resources/icon.ico')
 const icon = nativeImage.createFromPath(join(__dirname, '../../resources/icon.png'))
@@ -58,6 +59,7 @@ function createWindow(): void {
 }
 
 app.whenReady().then(() => {
+  registerKernel()
   createWindow()
 
   app.on('activate', () => {

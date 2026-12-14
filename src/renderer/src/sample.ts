@@ -9,15 +9,30 @@ export type ToolCall = {
   body: string
 }
 
+export type FilePatch = {
+  path: string
+  lines: PatchLine[]
+  proposalId?: string
+  status?: 'pending' | 'applied' | 'rejected'
+}
+
+export type CommandCard = {
+  proposalId: string
+  command: string
+  sensitive: boolean
+  status: 'pending' | 'ran' | 'rejected'
+  output?: string
+  exitCode?: number
+}
+
 export type Turn = {
   id: string
   role: 'user' | 'guai'
   text: string
   tools?: ToolCall[]
-  patch?: {
-    path: string
-    lines: PatchLine[]
-  }
+  patch?: FilePatch
+  patches?: FilePatch[]
+  commands?: CommandCard[]
 }
 
 export type Post = {

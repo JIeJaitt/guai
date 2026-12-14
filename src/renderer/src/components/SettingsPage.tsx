@@ -1,21 +1,72 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { initialSettingValues, settings, type SettingId } from '../settings/catalog'
+import type { KernelState } from '../../../shared/kernel'
 
 type Values = Record<string, string | boolean>
 
-export function SettingsPage({ settingId }: { settingId: SettingId }) {
-  const [values, setValues] = useState<Values>(initialSettingValues)
+export function SettingsPage({ settingId, onApiSaved }: { settingId: SettingId; onApiSaved?: (state: KernelState) => void }) {
+  const [values, setValues] = useState<Values>(() => ({
+    ...initialSettingValues(),
+    'api.baseUrl': 'https://api.deepseek.com',
+    'api.model': 'deepseek-chat'
+  }))
+  const valuesRef = useRef(values)
+  const [hasKey, setHasKey] = useState(false)
+  const [notice, setNotice] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
   const item = settings.find((entry) => entry.id === settingId) ?? settings[0]
 
+  useEffect(() => {
+    const bridge = window.guai
+    if (!bridge) return
+    void bridge.getState().then((state) => {
+      const next = { ...valuesRef.current, 'api.baseUrl': state.baseUrl, 'api.model': state.model }
+      valuesRef.current = next
+      setValues(next)
+      setHasKey(state.hasKey)
+    })
+  }, [])
+
+  function commitApi(id: string, raw: string) {
+    const bridge = window.guai
+    if (!bridge) return
+    const next = { ...valuesRef.current, [id]: raw }
+    valuesRef.current = next
+    setValues(next)
+    const key = id === 'api.key' && raw.trim() ? raw.trim() : undefined
+    void bridge
+      .saveApi({
+        baseUrl: String(next['api.baseUrl'] ?? ''),
+        model: String(next['api.model'] ?? ''),
+        key
+      })
+      .then((result) => {
+        if (!result.ok) {
+          setNotice(result.message)
+          return
+        }
+        if (key) {
+          const cleared = { ...valuesRef.current, 'api.key': '' }
+          valuesRef.current = cleared
+          setValues(cleared)
+        }
+        setNotice('')
+        setHasKey(result.state.hasKey)
+        onApiSaved?.(result.state)
+      })
+  }
+
   function setValue(id: string, value: string | boolean) {
-    setValues((current) => ({ ...current, [id]: value }))
+    const next = { ...valuesRef.current, [id]: value }
+    valuesRef.current = next
+    setValues(next)
   }
 
   return (
     <div className="min-w-0 flex-1 px-8 pt-6 pb-10">
       <h1 className="text-[22px] font-bold">{item.label}</h1>
       <p className="mt-1 text-[14px] text-[#7f97a3]">{item.summary}</p>
+      {notice ? <p className="mt-2 text-[13px] text-[#b34040]">{notice}</p> : null}
       {item.id === 'api' ? <ApiSummary values={values} /> : null}
       <div className="mt-5 flex max-w-[720px] flex-col gap-4">
         {item.sections.map((section) => (
@@ -49,6 +100,9 @@ export function SettingsPage({ settingId }: { settingId: SettingId }) {
                   <label key={control.id} className="block">
                     <span className="text-[14px]">{control.label}</span>
                     {control.hint ? <span className="mt-0.5 block text-[12px] leading-5 text-[#8aa0aa]">{control.hint}</span> : null}
+                    {control.id === 'api.key' && hasKey ? (
+                      <span className="mt-0.5 block text-[12px] leading-5 text-[#8aa0aa]">密钥已保存在这台电脑上。留空则不改。</span>
+                    ) : null}
                     {control.kind === 'select' ? (
                       <select
                         value={String(value ?? '')}
@@ -68,6 +122,9 @@ export function SettingsPage({ settingId }: { settingId: SettingId }) {
                         rows={control.rows ?? 4}
                         placeholder={control.placeholder}
                         onChange={(event) => setValue(control.id, event.target.value)}
+                        onBlur={(event) => {
+                          if (control.id === 'api.baseUrl' || control.id === 'api.model') commitApi(control.id, event.target.value)
+                        }}
                         className="mt-2 w-full resize-y rounded-[6px] border border-[#e4eef2] bg-[#f7fbfc] px-3 py-2 text-[14px] leading-6 outline-none"
                       />
                     ) : null}
@@ -77,6 +134,11 @@ export function SettingsPage({ settingId }: { settingId: SettingId }) {
                         value={String(value ?? '')}
                         placeholder={control.placeholder}
                         onChange={(event) => setValue(control.id, event.target.value)}
+                        onBlur={(event) => {
+                          if (control.id === 'api.baseUrl' || control.id === 'api.model' || control.id === 'api.key') {
+                            commitApi(control.id, event.target.value)
+                          }
+                        }}
                         className="mt-2 h-9 w-full rounded-[6px] border border-[#e4eef2] bg-[#f7fbfc] px-3 text-[14px] outline-none"
                       />
                     ) : null}
