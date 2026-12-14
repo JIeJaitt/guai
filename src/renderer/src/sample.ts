@@ -20,7 +20,8 @@ export type CommandCard = {
   proposalId: string
   command: string
   sensitive: boolean
-  status: 'pending' | 'ran' | 'rejected'
+  phrase?: string | null
+  status: 'pending' | 'confirm' | 'ran' | 'rejected'
   output?: string
   exitCode?: number
 }
@@ -40,8 +41,7 @@ export type Post = {
   title: string
   excerpt: string
   date: string
-  comments: string
-  views: string
+  createdAt?: number
   turns: Turn[]
 }
 
@@ -78,14 +78,13 @@ const loginTurns: Turn[] = [
   }
 ]
 
+// Shape example only. The home screen starts empty and does not render these.
 export const posts: Post[] = [
   {
     id: 'p1',
     title: sampleTitle,
     excerpt: '超时后回到登录页，并把提示写成一句人话。现在只清 token，页面停在原地。',
     date: '刚刚',
-    comments: '2 条',
-    views: '128',
     turns: loginTurns
   },
   {
@@ -93,8 +92,6 @@ export const posts: Post[] = [
     title: '对账脚本看了一眼',
     excerpt: '日对账和月对账还是两条任务。先把差异写进同一张表，再决定要不要合并入口。',
     date: '昨天',
-    comments: '暂无',
-    views: '86',
     turns: [
       {
         id: 'p2u',
@@ -113,8 +110,6 @@ export const posts: Post[] = [
     title: '工作区还没打开',
     excerpt: '当前目录是 D:\\Work\\guai。内核接上之后，从这里打开要交给它的文件夹。',
     date: '11 月 26 日',
-    comments: '暂无',
-    views: '41',
     turns: [
       {
         id: 'p3g',
@@ -128,8 +123,6 @@ export const posts: Post[] = [
     title: '技能列表是空的',
     excerpt: '仓库里的 SKILL.md 之后会列在这里。现在没有任何一条技能。',
     date: '11 月 25 日',
-    comments: '暂无',
-    views: '23',
     turns: [
       {
         id: 'p4g',
@@ -138,30 +131,4 @@ export const posts: Post[] = [
       }
     ]
   }
-]
-
-export type CommentItem = {
-  id: string
-  author: string
-  text: string
-  postId: string
-  date: string
-}
-
-// Placeholder comments for the "最新评论" tab. Replace with real data later.
-export const latestComments: CommentItem[] = [
-  { id: 'c1', author: 'guai', text: '超时之后，没发出去的内容要不要先存下来？', postId: 'p1', date: '刚刚' },
-  { id: 'c2', author: '你', text: '对账入口先别合并，等差异列完再说。', postId: 'p2', date: '昨天' },
-  { id: 'c3', author: 'guai', text: '工作区选好以后，读写都会落在那个文件夹里。', postId: 'p3', date: '11 月 26 日' }
-]
-
-export const changedFiles = [
-  { path: 'src/auth/session.ts', add: 3, del: 1 },
-  { path: 'src/pages/login.tsx', add: 4, del: 0 }
-]
-
-export const initialTodos = [
-  { id: 't1', text: '找到超时判断', time: '刚刚', done: true },
-  { id: 't2', text: '改提示文案', time: '刚刚', done: false },
-  { id: 't3', text: '超时后回到登录页', time: '昨天', done: false }
 ]

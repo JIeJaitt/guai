@@ -1,5 +1,6 @@
-import { app, BrowserWindow, nativeImage, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeImage, shell } from 'electron'
 import { join } from 'path'
+import { isWindowCommand, menuBarHeight } from '../shared/window'
 import { registerKernel } from './ipc'
 
 const iconPath = join(__dirname, '../../resources/icon.ico')
@@ -16,15 +17,15 @@ function createWindow(): void {
     minWidth: 960,
     minHeight: 640,
     show: false,
-    autoHideMenuBar: true,
+    autoHideMenuBar: false,
     title: 'Guai',
     icon,
-    backgroundColor: '#d7e7ef',
+    backgroundColor: '#ffffff',
     titleBarStyle: 'hidden',
     titleBarOverlay: {
-      color: '#d7e7ef',
+      color: '#fafafa',
       symbolColor: '#505050',
-      height: 50
+      height: menuBarHeight
     },
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -33,6 +34,10 @@ function createWindow(): void {
       nodeIntegration: false
     }
   })
+
+  // The native menu stays installed so copy, paste, and zoom shortcuts keep working.
+  // The bar stays hidden. Alt opens the menu drawn in the window.
+  win.setMenuBarVisibility(false)
 
   win.on('ready-to-show', () => {
     win.show()
@@ -58,7 +63,52 @@ function createWindow(): void {
   }
 }
 
+function registerWindowCommands(): void {
+  ipcMain.handle('window:command', (event, raw: unknown) => {
+    if (!isWindowCommand(raw)) return
+    if (raw === 'quit') {
+      app.quit()
+      return
+    }
+    const contents = event.sender
+    if (contents.isDestroyed()) return
+    switch (raw) {
+      case 'fullscreen': {
+        const win = BrowserWindow.fromWebContents(contents)
+        if (win && !win.isDestroyed()) win.setFullScreen(!win.isFullScreen())
+        return
+      }
+      case 'zoomReset':
+        contents.setZoomLevel(0)
+        return
+      case 'zoomIn':
+      case 'zoomOut':
+        contents.setZoomLevel(Math.min(9, Math.max(-8, contents.getZoomLevel() + (raw === 'zoomIn' ? 1 : -1))))
+        return
+      case 'undo':
+        contents.undo()
+        return
+      case 'redo':
+        contents.redo()
+        return
+      case 'cut':
+        contents.cut()
+        return
+      case 'copy':
+        contents.copy()
+        return
+      case 'paste':
+        contents.paste()
+        return
+      case 'selectAll':
+        contents.selectAll()
+        return
+    }
+  })
+}
+
 app.whenReady().then(() => {
+  registerWindowCommands()
   registerKernel()
   createWindow()
 
@@ -70,3 +120,4 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
 })
+

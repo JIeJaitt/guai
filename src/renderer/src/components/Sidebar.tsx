@@ -1,14 +1,14 @@
-import { ArrowLeft, CircleHelp, FolderClosed, Home, Plus, Settings, Sparkles } from 'lucide-react'
-import { useState } from 'react'
-import avatar from '../assets/avatar.png'
+import { ArrowLeft, CircleHelp, FolderClosed, Plus, Settings, Sparkles } from 'lucide-react'
+import { useState, type RefObject } from 'react'
+import type { Post } from '../sample'
 import { settings, type SettingId } from '../settings/catalog'
+
+// The profile picture stays out until it is a real setting.
+// import avatar from '../assets/avatar.png'
 
 export type NavId = 'home' | 'new' | 'workspace' | 'skills'
 
-const items: { id: NavId; label: string; icon: typeof Home }[] = [
-  { id: 'home', label: '首页', icon: Home },
-  { id: 'new', label: '新会话', icon: Plus },
-  { id: 'workspace', label: '工作区', icon: FolderClosed },
+const items: { id: NavId; label: string; icon: typeof FolderClosed }[] = [
   { id: 'skills', label: '技能', icon: Sparkles }
 ]
 
@@ -16,18 +16,44 @@ type Props = {
   current: NavId
   settingsOpen: boolean
   settingId: SettingId
+  posts: Post[]
+  openedId: string | null
+  workspace: string | null
+  hasKey: boolean
+  query: string
+  searchRef: RefObject<HTMLInputElement | null>
+  onQuery: (value: string) => void
   onNavigate: (id: NavId) => void
+  onOpen: (id: string) => void
+  onNew: () => void
   onOpenSettings: () => void
   onCloseSettings: () => void
   onSelectSetting: (id: SettingId) => void
 }
 
-export function Sidebar({ current, settingsOpen, settingId, onNavigate, onOpenSettings, onCloseSettings, onSelectSetting }: Props) {
+export function Sidebar({
+  current,
+  settingsOpen,
+  settingId,
+  posts,
+  openedId,
+  workspace,
+  hasKey,
+  query,
+  searchRef,
+  onQuery,
+  onNavigate,
+  onOpen,
+  onNew,
+  onOpenSettings,
+  onCloseSettings,
+  onSelectSetting
+}: Props) {
   const [helpOpen, setHelpOpen] = useState(false)
 
   if (settingsOpen) {
     return (
-      <aside className="flex h-full w-[220px] shrink-0 flex-col bg-aside">
+      <aside className="flex h-full w-[280px] shrink-0 flex-col border-r border-line bg-aside">
         <div className="flex items-center gap-2 px-3 pt-4 pb-2">
           <button
             type="button"
@@ -49,8 +75,8 @@ export function Sidebar({ current, settingsOpen, settingId, onNavigate, onOpenSe
                   key={item.id}
                   type="button"
                   onClick={() => onSelectSetting(item.id)}
-                  className={`flex items-center gap-3 rounded-[4px] px-3 py-[7px] text-left text-[14px] text-ink ${
-                    active ? 'bg-[#d5e3ea]' : 'hover:bg-white/60'
+                  className={`flex items-center gap-3 rounded-[4px] px-3 py-[7px] text-left text-[15px] text-ink ${
+                    active ? 'bg-[#e4e4e4]' : 'hover:bg-[#e8e8e8]'
                   }`}
                 >
                   <Icon size={16} strokeWidth={1.7} className="shrink-0" />
@@ -59,23 +85,55 @@ export function Sidebar({ current, settingsOpen, settingId, onNavigate, onOpenSe
               )
             })}
           </div>
-          <div className="mt-5 px-3">
-            <div className="text-[12px] text-[#8aa0aa]">关于</div>
-            <div className="mt-1 text-[13px]">guai 0.1.0</div>
-          </div>
+          <div className="mt-5 px-3 text-[13px] text-muted">guai 0.1.0</div>
         </div>
       </aside>
     )
   }
 
   return (
-    <aside className="relative flex h-full w-[220px] shrink-0 flex-col bg-aside">
-      <div className="flex justify-center pt-6 pb-5">
-        <img
-          src={avatar}
-          alt=""
-          className="h-[58px] w-[58px] rounded-full object-cover object-[center_28%] shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
+    <aside className="relative flex h-full w-[280px] shrink-0 flex-col border-r border-line bg-aside">
+      {/*
+        <div className="flex justify-center pt-6 pb-5">
+          <img
+            src={avatar}
+            alt=""
+            className="h-[58px] w-[58px] rounded-full object-cover object-[center_28%] shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
+          />
+        </div>
+      */}
+      <div className="px-2 pt-2">
+        <input
+          ref={searchRef}
+          value={query}
+          aria-label="搜索会话"
+          placeholder="搜索"
+          onChange={(event) => onQuery(event.target.value)}
+          className="h-8 w-full rounded-[6px] bg-card px-3 text-[15px] text-ink placeholder:text-muted"
         />
+      </div>
+      <button type="button" onClick={onNew} className="mx-2 mt-1 flex h-8 items-center gap-2 rounded-[6px] px-2 text-left text-[15px] hover:bg-[#e8e8e8]">
+        <Plus size={16} strokeWidth={1.7} />
+        新对话
+      </button>
+      {!hasKey ? (
+        <button type="button" onClick={onOpenSettings} className="mx-2 flex h-8 items-center rounded-[6px] px-2 text-left text-[15px] text-muted hover:bg-[#e8e8e8]">
+          未保存密钥
+        </button>
+      ) : null}
+      <div className="px-4 pt-3 pb-1 text-[13px] text-muted">项目</div>
+      <button
+        type="button"
+        onClick={() => onNavigate('workspace')}
+        title={workspace ?? undefined}
+        className={`mx-2 flex h-8 items-center gap-2 rounded-[6px] px-2 text-left text-[15px] hover:bg-[#e8e8e8] ${current === 'workspace' ? 'bg-[#e4e4e4]' : ''}`}
+      >
+        <FolderClosed size={16} strokeWidth={1.7} className="shrink-0" />
+        <span className="truncate">{workspace ? folderName(workspace) : '打开文件夹'}</span>
+      </button>
+      <div className="px-4 pt-3 pb-1 text-[13px] text-muted">对话</div>
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+        <HistoryList posts={posts} openedId={openedId} workspace={workspace} query={query} onOpen={onOpen} />
       </div>
       <nav className="flex flex-col gap-0.5 px-3">
         {items.map((item) => {
@@ -86,8 +144,8 @@ export function Sidebar({ current, settingsOpen, settingId, onNavigate, onOpenSe
               key={item.id}
               type="button"
               onClick={() => onNavigate(item.id)}
-              className={`flex items-center gap-3 rounded-[4px] px-3 py-[7px] text-left text-[14px] text-ink ${
-                active ? 'bg-[#d5e3ea]' : 'hover:bg-white/60'
+              className={`flex items-center gap-2 rounded-[6px] px-2 py-[7px] text-left text-[15px] text-ink ${
+                active ? 'bg-[#e4e4e4]' : 'hover:bg-[#e8e8e8]'
               }`}
             >
               <Icon size={16} strokeWidth={1.7} />
@@ -96,11 +154,11 @@ export function Sidebar({ current, settingsOpen, settingId, onNavigate, onOpenSe
           )
         })}
       </nav>
-      <div className="mt-auto flex items-center justify-between px-3 py-3">
+      <div className="flex items-center justify-between px-3 py-3">
         <button
           type="button"
           onClick={onOpenSettings}
-          className="flex items-center gap-3 rounded-[4px] px-3 py-[7px] text-[14px] text-ink hover:bg-white/60"
+          className="flex items-center gap-2 rounded-[6px] px-2 py-[7px] text-[15px] text-ink hover:bg-[#e8e8e8]"
         >
           <Settings size={16} strokeWidth={1.7} />
           设置
@@ -110,16 +168,70 @@ export function Sidebar({ current, settingsOpen, settingId, onNavigate, onOpenSe
           aria-label="帮助"
           aria-expanded={helpOpen}
           onClick={() => setHelpOpen((open) => !open)}
-          className="flex h-7 w-7 items-center justify-center rounded-full text-[#7f97a3] hover:bg-white/70"
+          className="flex h-7 w-7 items-center justify-center rounded-full text-muted hover:bg-[#e8e8e8]"
         >
           <CircleHelp size={18} strokeWidth={1.6} />
         </button>
       </div>
       {helpOpen ? (
         <div className="absolute right-3 bottom-14 z-10 w-[188px] rounded-[6px] bg-card px-3 py-2 text-[13px] leading-6 text-ink shadow-[0_1px_3px_rgba(0,0,0,0.08)]">
-          先在工作区选一个文件夹，再在首页写下要做的事。改文件要点写入，跑命令要点运行。
+          先选一个文件夹。这个文件夹的对话会留在左边。改文件要点写入，跑命令要点运行。
         </div>
       ) : null}
     </aside>
   )
+}
+
+function HistoryList({
+  posts,
+  openedId,
+  workspace,
+  query,
+  onOpen
+}: {
+  posts: Post[]
+  openedId: string | null
+  workspace: string | null
+  query: string
+  onOpen: (id: string) => void
+}) {
+  if (!workspace) return <p className="px-1 text-[15px] leading-[1.85]">打开文件夹后，会列在这里。</p>
+  if (posts.length === 0) {
+    return <p className="px-2 text-[15px] leading-7">{query.trim() ? '没有匹配的对话。' : '还没有对话。'}</p>
+  }
+  return (
+    <ul className="flex flex-col">
+      {posts.map((post) => {
+        const active = post.id === openedId
+        return (
+          <li key={post.id}>
+            <button
+              type="button"
+              onClick={() => onOpen(post.id)}
+              title={post.title}
+              className={`flex h-8 w-full items-center gap-2 rounded-[6px] px-2 text-left ${active ? 'bg-[#e4e4e4]' : 'hover:bg-[#e8e8e8]'}`}
+            >
+              <span className="min-w-0 flex-1 truncate text-[15px]">{post.title}</span>
+              <span className="shrink-0 text-[13px] text-muted">{post.createdAt ? formatWhen(post.createdAt) : post.date}</span>
+            </button>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+function folderName(path: string): string {
+  const parts = path.split(/[/\\]/)
+  return parts[parts.length - 1] || path
+}
+
+function formatWhen(time: number): string {
+  const delta = Date.now() - time
+  if (!Number.isFinite(delta) || delta < 60_000) return '刚刚'
+  if (delta < 3_600_000) return `${Math.floor(delta / 60_000)}分`
+  if (delta < 86_400_000) return `${Math.floor(delta / 3_600_000)}时`
+  if (delta < 7 * 86_400_000) return `${Math.floor(delta / 86_400_000)}天`
+  if (delta < 30 * 86_400_000) return `${Math.floor(delta / (7 * 86_400_000))}周`
+  return `${Math.floor(delta / (30 * 86_400_000))}月`
 }

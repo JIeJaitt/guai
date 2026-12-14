@@ -1,49 +1,187 @@
-import { ChevronDown, Clock } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Article } from './components/Article'
-import { Heatmap } from './components/Heatmap'
-import { Logo } from './components/Logo'
+import { MenuBar } from './components/MenuBar'
 import { Rail } from './components/Rail'
 import { Sidebar, type NavId } from './components/Sidebar'
 import { SettingsPage } from './components/SettingsPage'
-import { posts as seedPosts, type FilePatch, type Post, type Turn } from './sample'
+import type { FilePatch, Post, Turn } from './sample'
 import type { SettingId } from './settings/catalog'
-import type { KernelEvent } from '../../shared/kernel'
+import { addUsage, emptyUsage, formatUsage, type DiffResult, type KernelEvent, type SkillSummary, type UsageTotals } from '../../shared/kernel'
 
-const seedIds = new Set(seedPosts.map((post) => post.id))
+type Place = { nav: NavId; openedId: string | null; settingsOpen: boolean }
+
+function samePlace(a: Place, b: Place) {
+  return a.nav === b.nav && a.openedId === b.openedId && a.settingsOpen === b.settingsOpen
+}
 
 export default function App() {
   const [nav, setNav] = useState<NavId>('home')
-  const [list, setList] = useState<Post[]>(seedPosts)
+  const [list, setList] = useState<Post[]>([])
   const [openedId, setOpenedId] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
   const [query, setQuery] = useState('')
-  const [calendarOpen, setCalendarOpen] = useState(false)
+  const [composerFocus, setComposerFocus] = useState(0)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingId, setSettingId] = useState<SettingId>('api')
   const [workspace, setWorkspace] = useState<string | null>(null)
   const [workspaceHint, setWorkspaceHint] = useState('')
   const [hasKey, setHasKey] = useState(false)
-  const [model, setModel] = useState('deepseek-chat')
   const [busy, setBusy] = useState(false)
+  const [historyReady, setHistoryReady] = useState(false)
+  const [usageByPost, setUsageByPost] = useState<Record<string, UsageTotals>>({})
+  const [changes, setChanges] = useState<DiffResult | null>(null)
+  const listRef = useRef(list)
+  const workspaceRef = useRef(workspace)
+  const searchRef = useRef<HTMLInputElement>(null)
+  const [sidebarOpen, setSidebarOpen] = useState(true)
+  const stackRef = useRef<Place[]>([{ nav: 'home', openedId: null, settingsOpen: false }])
+  const indexRef = useRef(0)
+  const [historyIndex, setHistoryIndex] = useState(0)
+  const [historyLength, setHistoryLength] = useState(1)
+  const historyReadyRef = useRef(false)
+  const loadGeneration = useRef(0)
+  const busyRef = useRef(false)
+  const activePostId = useRef<string | null>(null)
+  const diffRoot = useRef<string | null>(null)
+  listRef.current = list
+  workspaceRef.current = workspace
+  historyReadyRef.current = historyReady
+  diffRoot.current = workspace
 
-  const visible = list.filter((post) => post.title.includes(query.trim()) || post.excerpt.includes(query.trim()))
+  const visible = list.filter((post) => postMatches(post, query))
   const opened = list.find((post) => post.id === openedId) ?? null
 
   useEffect(() => {
     const bridge = window.guai
     if (!bridge) return
-    void bridge.getState().then((state) => {
+    const stop = bridge.onEvent(applyEvent)
+    void loadHistory()
+    const flush = () => {
+      const folder = workspaceRef.current
+      if (!historyReadyRef.current || !folder) return
+      void bridge.saveHistory({ workspace: folder, posts: listRef.current })
+    }
+    window.addEventListener('beforeunload', flush)
+    return () => {
+      stop()
+      window.removeEventListener('beforeunload', flush)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!historyReady || !workspace) return
+    const handle = window.setTimeout(() => {
+      void window.guai?.saveHistory({ workspace, posts: list })
+    }, 400)
+    return () => window.clearTimeout(handle)
+  }, [historyReady, workspace, list])
+
+  useEffect(() => {
+    const place = { nav, openedId, settingsOpen }
+    const current = stackRef.current[indexRef.current]
+    if (current && samePlace(current, place)) return
+    const next = [...stackRef.current.slice(0, indexRef.current + 1), place].slice(-40)
+    stackRef.current = next
+    indexRef.current = next.length - 1
+    setHistoryIndex(indexRef.current)
+    setHistoryLength(next.length)
+  }, [nav, openedId, settingsOpen])
+
+  function goHistory(delta: -1 | 1) {
+    const place = stackRef.current[indexRef.current + delta]
+    if (!place) return
+    indexRef.current += delta
+    setHistoryIndex(indexRef.current)
+    setNav(place.nav)
+    setOpenedId(place.openedId)
+    setDraft('')
+    setSettingsOpen(place.settingsOpen)
+  }
+
+  useEffect(() => {
+    const bridge = window.guai
+    if (!workspace || !bridge) {
+      setChanges(null)
+      return
+    }
+    void bridge.diff(workspace).then(setChanges)
+  }, [workspace])
+
+  async function loadHistory() {
+    const bridge = window.guai
+    if (!bridge) return
+    const generation = loadGeneration.current + 1
+    loadGeneration.current = generation
+    try {
+      const state = await bridge.getState()
+      if (generation !== loadGeneration.current) return
       setWorkspace(state.workspace)
       setHasKey(state.hasKey)
-      setModel(state.model)
-    })
-    return bridge.onEvent(applyEvent)
-  }, [])
+      const snapshot = await bridge.sessions()
+      if (generation !== loadGeneration.current) return
+      setList(snapshot.posts)
+      setUsageByPost(snapshot.usage)
+    } finally {
+      if (generation === loadGeneration.current) setHistoryReady(true)
+    }
+  }
+
+  function refreshDiff() {
+    const root = diffRoot.current
+    const bridge = window.guai
+    if (!root || !bridge) {
+      setChanges(null)
+      return
+    }
+    void bridge.diff(root).then(setChanges)
+  }
 
   function applyEvent(event: KernelEvent) {
     if (event.type === 'done') {
+      busyRef.current = false
+      activePostId.current = null
       setBusy(false)
+      return
+    }
+    if (event.type === 'usage') {
+      setUsageByPost((current) => {
+        const prev = current[event.postId] ?? emptyUsage
+        return {
+          ...current,
+          [event.postId]: addUsage(prev, {
+            promptTokens: event.promptTokens,
+            completionTokens: event.completionTokens,
+            chars: event.chars,
+            estimated: event.estimated
+          })
+        }
+      })
+      return
+    }
+    if (event.type === 'summary') {
+      setList((items) =>
+        items.map((post) => {
+          if (post.id !== event.postId) return post
+          const keep = new Set(event.keepTurnIds)
+          const kept = post.turns.filter((turn) => keep.has(turn.id))
+          const summary: Turn = { id: event.summaryId, role: 'guai', text: event.text }
+          return { ...post, turns: [summary, ...kept] }
+        })
+      )
+      return
+    }
+    if (event.type === 'command-confirm') {
+      setList((items) =>
+        items.map((post) => ({
+          ...post,
+          turns: post.turns.map((turn) => ({
+            ...turn,
+            commands: turn.commands?.map((command) =>
+              command.proposalId === event.proposalId ? { ...command, status: 'confirm' as const, phrase: event.phrase } : command
+            )
+          }))
+        }))
+      )
       return
     }
     if (event.type === 'proposal-resolved') {
@@ -60,6 +198,7 @@ export default function App() {
           }))
         }))
       )
+      if (event.status === 'applied') refreshDiff()
       return
     }
     if (event.type === 'command-resolved') {
@@ -76,11 +215,12 @@ export default function App() {
           }))
         }))
       )
+      if (event.status === 'ran') refreshDiff()
       return
     }
     setList((items) =>
       items.map((post) => {
-        if (!('postId' in event) || post.id !== event.postId) return post
+        if (!('postId' in event) || !('turnId' in event) || post.id !== event.postId) return post
         return {
           ...post,
           turns: post.turns.map((turn) => {
@@ -107,6 +247,7 @@ export default function App() {
                     proposalId: event.proposalId,
                     command: event.command,
                     sensitive: event.sensitive,
+                    phrase: event.phrase,
                     status: 'pending' as const
                   }
                 ]
@@ -120,37 +261,100 @@ export default function App() {
     )
   }
 
+  function openPost(id: string) {
+    setNav('home')
+    setOpenedId(id)
+    setDraft('')
+    setSettingsOpen(false)
+  }
+
   function navigate(id: NavId) {
     setNav(id)
     setOpenedId(null)
     setDraft('')
-    setCalendarOpen(false)
     setSettingsOpen(false)
+    if (id === 'new') {
+      setQuery('')
+      setComposerFocus((value) => value + 1)
+    }
   }
 
   function openSettings() {
+    setSidebarOpen(true)
     setSettingsOpen(true)
     setSettingId('api')
     setOpenedId(null)
-    setCalendarOpen(false)
   }
 
-  async function chooseWorkspace() {
+  async function chooseWorkspace(): Promise<string | void> {
     const bridge = window.guai
     if (!bridge) return
+    if (workspace) await bridge.saveHistory({ workspace, posts: listRef.current })
     const result = await bridge.chooseWorkspace()
-    if (result.message) setWorkspaceHint(result.message)
-    if (result.path) {
-      setWorkspace(result.path)
-      setWorkspaceHint('')
+    if (result.message) {
+      setWorkspaceHint(result.message)
+      return result.message
     }
+    if (result.path) {
+      setWorkspaceHint('')
+      setOpenedId(null)
+      setNav('home')
+      await loadHistory()
+    }
+  }
+
+  function appendExchange(postId: string, userTurn: Turn, reply: Turn, createdAt: number, text: string, fresh: boolean) {
+    if (fresh) {
+      const post: Post = {
+        id: postId,
+        title: text.slice(0, 18),
+        excerpt: text,
+        date: '刚刚',
+        createdAt,
+        turns: [userTurn, reply]
+      }
+      setList((items) => [post, ...items])
+      setOpenedId(postId)
+      return
+    }
+    setList((items) => {
+      const next = items.map((post) => (post.id === postId ? { ...post, turns: [...post.turns, userTurn, reply] } : post))
+      const current = next.find((post) => post.id === postId)
+      return current ? [current, ...next.filter((post) => post.id !== postId)] : next
+    })
+    setOpenedId(postId)
   }
 
   async function send() {
     const text = draft.trim()
-    if (text === '' || busy) return
+    if (text === '') return
     const bridge = window.guai
     if (!bridge) return
+    const userTurnId = crypto.randomUUID()
+    const turnId = crypto.randomUUID()
+    const userTurn: Turn = { id: userTurnId, role: 'user', text }
+    const reply: Turn = { id: turnId, role: 'guai', text: '' }
+
+    if (busyRef.current && activePostId.current) {
+      const postId = activePostId.current
+      appendExchange(postId, userTurn, reply, Date.now(), text, false)
+      setDraft('')
+      const result = await bridge.send({ postId, turnId, userTurnId, text })
+      if (!result.ok) {
+        setList((items) =>
+          items.map((post) =>
+            post.id === postId
+              ? {
+                  ...post,
+                  turns: post.turns.map((turn) => (turn.id === turnId && turn.text === '' ? { ...turn, text: result.message } : turn))
+                }
+              : post
+          )
+        )
+      }
+      return
+    }
+    if (busyRef.current) return
     if (!workspace) {
       setNav('workspace')
       setWorkspaceHint('先选一个文件夹。读文件和改文件都会落在那里。')
@@ -162,29 +366,14 @@ export default function App() {
       return
     }
 
-    const userTurn: Turn = { id: crypto.randomUUID(), role: 'user', text }
-    const turnId = crypto.randomUUID()
-    const reply: Turn = { id: turnId, role: 'guai', text: '' }
-    const fresh = !opened || seedIds.has(opened.id)
+    const fresh = opened === null
     const postId = fresh ? crypto.randomUUID() : opened.id
-    if (fresh) {
-      const post: Post = {
-        id: postId,
-        title: text.slice(0, 18),
-        excerpt: text,
-        date: '刚刚',
-        comments: '1 条',
-        views: '1',
-        turns: [userTurn, reply]
-      }
-      setList((items) => [post, ...items])
-      setOpenedId(postId)
-    } else {
-      setList((items) => items.map((post) => (post.id === postId ? { ...post, turns: [...post.turns, userTurn, reply] } : post)))
-    }
+    appendExchange(postId, userTurn, reply, Date.now(), text, fresh)
     setDraft('')
+    activePostId.current = postId
+    busyRef.current = true
     setBusy(true)
-    const result = await bridge.send({ postId, turnId, text })
+    const result = await bridge.send({ postId, turnId, userTurnId, text })
     if (!result.ok) {
       setList((items) =>
         items.map((post) =>
@@ -196,8 +385,14 @@ export default function App() {
             : post
         )
       )
+      busyRef.current = false
+      activePostId.current = null
       setBusy(false)
     }
+  }
+
+  function stop() {
+    void window.guai?.stop()
   }
 
   async function decide(proposalId: string, accept: boolean) {
@@ -217,104 +412,149 @@ export default function App() {
   }
 
   const browsing = nav === 'home' || nav === 'new'
+  const paneTitle = settingsOpen ? '设置' : nav === 'workspace' && !opened ? '工作区' : !browsing ? '技能' : (opened?.title ?? '新对话')
+  const usageText = opened ? formatUsage(usageByPost[opened.id] ?? emptyUsage) : ''
 
   return (
     <div className="relative flex h-full flex-col bg-sky text-ink">
-      <header className="window-drag flex h-[50px] shrink-0">
-        <div className="flex h-full w-[220px] shrink-0 items-center gap-2 bg-aside px-6 text-[18px] tracking-wide">
-          <Logo className="h-7 w-7" />
-          guai
-        </div>
-        <div className="flex min-w-0 flex-1 items-center gap-3 px-7">
-          <button
-            type="button"
-            aria-label="动态日历"
-            aria-expanded={calendarOpen}
-            onClick={() => setCalendarOpen((open) => !open)}
-            className="flex h-8 items-center gap-0.5 rounded-full bg-[#f4f7f8] px-2 text-[#6d7c84]"
-          >
-            <Clock size={15} strokeWidth={1.7} />
-            <ChevronDown size={14} strokeWidth={1.7} className={calendarOpen ? 'rotate-180' : ''} />
-          </button>
-          <input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="搜索"
-            className="h-[32px] w-[220px] rounded-full border border-white/80 bg-[#f4f7f8] px-4 text-[13px] outline-none placeholder:text-[#b0b0b0]"
-          />
-        </div>
-        <div className="flex w-[240px] shrink-0 items-center justify-end truncate pr-4 text-[13px] text-[#8a8a8a]">
-          {model} · {workspace ? '文件夹已选' : '未选文件夹'}
-        </div>
-        <div className="w-[138px] shrink-0" />
-      </header>
-      {calendarOpen ? (
-        <>
-          <button type="button" aria-label="关闭动态日历" className="absolute top-[50px] right-0 bottom-0 left-0 z-10 cursor-default" onClick={() => setCalendarOpen(false)} />
-          <div className="absolute top-[58px] left-[248px] z-20 rounded-[8px] bg-card px-5 py-4 shadow-[0_8px_24px_rgba(0,0,0,0.08)]">
-            <Heatmap />
-          </div>
-        </>
-      ) : null}
+      <MenuBar
+        title={paneTitle}
+        detail={usageText}
+        sidebarOpen={sidebarOpen}
+        canBack={historyIndex > 0}
+        canForward={historyIndex < historyLength - 1}
+        onToggleSidebar={() => setSidebarOpen((open) => !open)}
+        onBack={() => goHistory(-1)}
+        onForward={() => goHistory(1)}
+        onNew={() => navigate('new')}
+        onOpenFolder={chooseWorkspace}
+        onOpenSettings={openSettings}
+        onFocusSearch={() => {
+          setSidebarOpen(true)
+          setSettingsOpen(false)
+          window.setTimeout(() => {
+            searchRef.current?.focus()
+            searchRef.current?.select()
+          }, 0)
+        }}
+        onNavigate={navigate}
+      />
       <div className="flex min-h-0 flex-1">
-        <Sidebar
-          current={opened ? 'home' : nav}
+        {sidebarOpen ? <Sidebar
+          current={nav}
           settingsOpen={settingsOpen}
           settingId={settingId}
+          posts={visible}
+          openedId={openedId}
+          workspace={workspace}
+          hasKey={hasKey}
+          query={query}
+          searchRef={searchRef}
+          onQuery={(value) => {
+            setQuery(value)
+            if (value.trim() !== '') setSettingsOpen(false)
+          }}
           onNavigate={navigate}
+          onOpen={openPost}
+          onNew={() => navigate('new')}
           onOpenSettings={openSettings}
           onCloseSettings={() => setSettingsOpen(false)}
           onSelectSetting={setSettingId}
-        />
-        <div className="flex min-h-0 min-w-0 flex-1 overflow-y-auto">
+        /> : null}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="flex min-h-0 flex-1">
           {settingsOpen ? (
             <SettingsPage
               settingId={settingId}
               onApiSaved={(state) => {
                 setHasKey(state.hasKey)
-                setModel(state.model)
               }}
             />
           ) : nav === 'workspace' && !opened ? (
             <WorkspacePage path={workspace} hint={workspaceHint} onChoose={() => void chooseWorkspace()} />
           ) : browsing ? (
-            <Article
-              posts={visible}
-              opened={opened}
-              onOpen={setOpenedId}
-              draft={draft}
-              onDraft={setDraft}
-              onSend={() => void send()}
-              busy={busy}
-              onDecide={(proposalId, accept) => void decide(proposalId, accept)}
-            />
+            historyReady || !window.guai ? (
+              <Article
+                opened={opened}
+                draft={draft}
+                onDraft={setDraft}
+                onSend={() => void send()}
+                onStop={stop}
+                busy={busy}
+                focusToken={composerFocus}
+                onDecide={(proposalId, accept) => void decide(proposalId, accept)}
+              />
+            ) : (
+              <div className="min-h-0 min-w-0 flex-1" />
+            )
           ) : (
-            <div className="min-w-0 flex-1 px-7 pt-6">
-              <h1 className="text-[22px] font-bold">技能</h1>
-              <article className="mt-4 rounded-[6px] bg-card px-5 py-4 text-[15px] leading-[1.85] shadow-[0_1px_3px_rgba(0,0,0,0.05)]">
-                还没有技能。仓库里的 SKILL.md 之后会列在这里。
-              </article>
-            </div>
+            <SkillsPage />
           )}
-          {settingsOpen ? null : <Rail />}
+          {settingsOpen ? null : <Rail post={opened} changes={changes} />}
+          </div>
         </div>
       </div>
     </div>
   )
 }
 
+function SkillsPage() {
+  const [skills, setSkills] = useState<SkillSummary[] | null>(null)
+  useEffect(() => {
+    const bridge = window.guai
+    if (!bridge) return
+    void bridge.skills().then(setSkills)
+  }, [])
+  return (
+    <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-7 pt-6">
+      <h1 className="text-[22px] font-bold">技能</h1>
+      {skills && skills.length > 0 ? (
+        <ul className="mt-4 max-w-[640px] divide-y divide-line border-y border-line">
+          {skills.map((skill) => (
+            <li key={`${skill.source}-${skill.name}`} className="py-3">
+              <div className="text-[15px] font-bold">{skill.name}</div>
+              <p className="mt-1 text-[15px] leading-[1.85]">{skill.description || '没有说明。'}</p>
+              <div className="mt-1 text-[13px] text-muted">{skill.source}</div>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-3 max-w-[65ch] text-[15px] leading-[1.85]">还没有技能。工作区或技能目录里的 SKILL.md 会列在这里。</p>
+      )}
+    </div>
+  )
+}
+
+function postMatches(post: Post, raw: string): boolean {
+  const query = raw.trim().toLowerCase()
+  if (query === '') return true
+  const parts = [post.title, post.excerpt]
+  for (const turn of post.turns) {
+    parts.push(turn.text)
+    for (const tool of turn.tools ?? []) parts.push(tool.name, tool.detail, tool.body)
+    for (const patch of turn.patches ?? (turn.patch ? [turn.patch] : [])) {
+      parts.push(patch.path)
+      for (const line of patch.lines) parts.push(line.text)
+    }
+    for (const command of turn.commands ?? []) parts.push(command.command, command.output ?? '')
+  }
+  return parts.join('\n').toLowerCase().includes(query)
+}
+
 function WorkspacePage({ path, hint, onChoose }: { path: string | null; hint: string; onChoose: () => void }) {
   return (
-    <div className="min-w-0 flex-1 px-7 pt-6">
+    <div className="min-h-0 min-w-0 flex-1 overflow-y-auto px-7 pt-6">
       <h1 className="text-[22px] font-bold">工作区</h1>
-      <article className="mt-4 rounded-[6px] bg-card px-5 py-4 text-[15px] leading-[1.85] shadow-[0_1px_3px_rgba(0,0,0,0.05)]">
-        <p>{path ? '读文件和改文件都落在这个文件夹里。' : '还没有文件夹。选一个之后，读文件和改文件都落在那里。'}</p>
-        {path ? <p className="mt-2 font-mono text-[13px] break-all text-[#5d7680]">{path}</p> : null}
-        {hint ? <p className="mt-2 text-[14px] text-[#8a8a8a]">{hint}</p> : null}
-        <button type="button" onClick={onChoose} className="mt-4 h-8 rounded-[4px] bg-[#6aa8c2] px-4 text-[13px] text-white">
-          选择文件夹
-        </button>
-      </article>
+      <p className="mt-3 max-w-[65ch] text-[15px] leading-[1.85]">
+        {path
+          ? '读文件和改文件都落在这个文件夹里。批准不是沙箱：你点了运行的命令，能做你在这台电脑上能做的事。'
+          : '还没有文件夹。选一个之后，读文件和改文件都落在那里。'}
+      </p>
+      {path ? <p className="mt-2 font-mono text-[13px] break-all text-muted">{path}</p> : null}
+      {hint ? <p className="mt-2 max-w-[65ch] text-[15px] leading-[1.85] text-muted">{hint}</p> : null}
+      <button type="button" onClick={onChoose} className="press mt-5 h-8 rounded-[4px] bg-accent px-4 text-[13px] text-accent-ink">
+        选择文件夹
+      </button>
     </div>
   )
 }

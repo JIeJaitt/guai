@@ -3,14 +3,75 @@ export type PatchLine = {
   text: string
 }
 
+// The approval card and the settings page name these same phrases.
+export const sensitivePhrases = ['rm -rf', 'git push --force', 'mkfs'] as const
+
+export function matchedSensitivePhrase(command: string, phrases: readonly string[] = sensitivePhrases): string | null {
+  const folded = command.toLowerCase()
+  for (const phrase of phrases) {
+    const trimmed = phrase.trim()
+    if (trimmed === '') continue
+    if (folded.includes(trimmed.toLowerCase())) return trimmed
+  }
+  return null
+}
+
+export type CommandConfirm = 'reject' | 'ask-again' | 'run'
+
+// The first approval of a sensitive command asks again. The second approval runs it.
+export function commandConfirmAction(
+  command: string,
+  step: 'first' | 'second',
+  accept: boolean,
+  phrases: readonly string[] = sensitivePhrases
+): CommandConfirm {
+  if (!accept) return 'reject'
+  if (step === 'first' && matchedSensitivePhrase(command, phrases)) return 'ask-again'
+  return 'run'
+}
+
 export type KernelState = {
   baseUrl: string
   model: string
   hasKey: boolean
   workspace: string | null
+  skillDir: string
+  sensitivePhrases: string[]
 }
 
-export type KernelResult = { ok: true } | { ok: false; message: string }
+export type KernelResult = { ok: true; queued?: boolean } | { ok: false; message: string }
+
+export type UsageTotals = {
+  promptTokens: number
+  completionTokens: number
+  chars: number
+  estimated: boolean
+}
+
+export const emptyUsage: UsageTotals = { promptTokens: 0, completionTokens: 0, chars: 0, estimated: false }
+
+export function addUsage(left: UsageTotals, right: UsageTotals): UsageTotals {
+  return {
+    promptTokens: left.promptTokens + right.promptTokens,
+    completionTokens: left.completionTokens + right.completionTokens,
+    chars: left.chars + right.chars,
+    estimated: left.estimated || right.estimated
+  }
+}
+
+export function formatUsage(usage: UsageTotals): string {
+  const hasTokens = usage.promptTokens > 0 || usage.completionTokens > 0
+  if (hasTokens && !usage.estimated) return `用量 提示 ${usage.promptTokens} · 生成 ${usage.completionTokens}`
+  if (hasTokens && usage.estimated) return `用量 提示 ${usage.promptTokens} · 生成 ${usage.completionTokens} · 约 ${usage.chars} 字`
+  if (usage.chars > 0) return `用量 约 ${usage.chars} 字`
+  return ''
+}
+
+export type NumstatFile = { path: string; add: number; del: number }
+
+export type DiffResult = { ok: true; files: NumstatFile[] } | { ok: false; message: string }
+
+export type SkillSummary = { name: string; description: string; source: string }
 
 export type KernelEvent =
   | { type: 'delta'; postId: string; turnId: string; text: string }
@@ -31,7 +92,9 @@ export type KernelEvent =
       proposalId: string
       command: string
       sensitive: boolean
+      phrase: string | null
     }
+  | { type: 'command-confirm'; proposalId: string; phrase: string }
   | {
       type: 'command-resolved'
       proposalId: string
@@ -40,6 +103,16 @@ export type KernelEvent =
       exitCode?: number
     }
   | { type: 'error'; postId: string; turnId: string; message: string }
+  | { type: 'summary'; postId: string; summaryId: string; text: string; keepTurnIds: string[] }
+  | {
+      type: 'usage'
+      postId: string
+      turnId: string
+      promptTokens: number
+      completionTokens: number
+      chars: number
+      estimated: boolean
+    }
   | { type: 'done'; postId: string; turnId: string }
 
 export function completionsUrl(baseUrl: string): string | null {

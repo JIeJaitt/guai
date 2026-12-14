@@ -1,21 +1,21 @@
 import { spawn } from 'child_process'
 import fs from 'fs'
+import { matchedSensitivePhrase } from '../shared/kernel'
 
-const sensitiveRules = ['rm -rf', 'git push --force', 'mkfs']
 const maxCommandLength = 8_000
 const maxOutputLength = 100_000
 
 export function commandIsSensitive(command: string): boolean {
-  const folded = command.toLowerCase()
-  return sensitiveRules.some((rule) => folded.includes(rule.toLowerCase()))
+  return matchedSensitivePhrase(command) !== null
 }
 
 export type CommandResult =
   | { ok: true; exitCode: number; output: string; timedOut: boolean }
   | { ok: false; error: string }
 
-export function runCommand(root: string, command: string, timeoutMs = 60_000): Promise<CommandResult> {
+export function runCommand(root: string, command: string, timeoutMs = 60_000, signal?: AbortSignal): Promise<CommandResult> {
   const trimmed = command.trim()
+  if (signal?.aborted) return Promise.resolve({ ok: false, error: '已停止。' })
   if (trimmed === '') return Promise.resolve({ ok: false, error: '命令是空的。' })
   if (trimmed.length > maxCommandLength) return Promise.resolve({ ok: false, error: '命令太长。' })
 
@@ -37,10 +37,13 @@ export function runCommand(root: string, command: string, timeoutMs = 60_000): P
     let timedOut = false
     let settled = false
 
+    const onAbort = () => stop()
+
     const finish = (result: CommandResult) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
       resolve(result)
     }
 
@@ -70,5 +73,7 @@ export function runCommand(root: string, command: string, timeoutMs = 60_000): P
     child.stderr?.on('data', append)
     child.on('error', () => finish({ ok: false, error: '命令没有跑起来。' }))
     child.on('close', (code) => finish({ ok: true, exitCode: code ?? 1, output, timedOut }))
+    signal?.addEventListener('abort', onAbort)
+    if (signal?.aborted) stop()
   })
 }

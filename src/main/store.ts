@@ -1,7 +1,7 @@
 import { app, safeStorage } from 'electron'
 import fs from 'fs'
 import path from 'path'
-import { completionsUrl, type KernelState } from '../shared/kernel'
+import { completionsUrl, sensitivePhrases, type KernelState } from '../shared/kernel'
 
 const defaultBaseUrl = 'https://api.deepseek.com'
 const defaultModel = 'deepseek-chat'
@@ -11,10 +11,16 @@ type Disk = {
   model?: string
   key?: string
   workspace?: string
+  skillDir?: string
+  sensitive?: string[]
 }
 
 function filePath(): string {
   return path.join(app.getPath('userData'), 'settings.json')
+}
+
+export function sessionsDir(): string {
+  return path.join(app.getPath('userData'), 'sessions')
 }
 
 function load(): Disk {
@@ -42,6 +48,19 @@ function workspaceIfPresent(value: string | undefined): string | null {
   }
 }
 
+function phrasesOf(disk: Disk): string[] {
+  if (!Array.isArray(disk.sensitive)) return [...sensitivePhrases]
+  const cleaned: string[] = []
+  for (const item of disk.sensitive) {
+    if (typeof item !== 'string') continue
+    const trimmed = item.trim()
+    if (trimmed === '' || trimmed.length > 80 || cleaned.includes(trimmed)) continue
+    cleaned.push(trimmed)
+    if (cleaned.length >= 30) break
+  }
+  return cleaned.length > 0 ? cleaned : [...sensitivePhrases]
+}
+
 export function readState(): KernelState {
   const disk = load()
   const baseUrl = typeof disk.baseUrl === 'string' && disk.baseUrl.trim() ? disk.baseUrl.trim() : defaultBaseUrl
@@ -50,7 +69,9 @@ export function readState(): KernelState {
     baseUrl,
     model,
     hasKey: readKey() !== null,
-    workspace: workspaceIfPresent(disk.workspace)
+    workspace: workspaceIfPresent(disk.workspace),
+    skillDir: typeof disk.skillDir === 'string' ? disk.skillDir : '',
+    sensitivePhrases: phrasesOf(disk)
   }
 }
 
@@ -88,4 +109,28 @@ export function saveWorkspace(folder: string): KernelState {
   disk.workspace = folder
   save(disk)
   return readState()
+}
+
+export function saveSensitive(text: string): { ok: true; state: KernelState } | { ok: false; message: string } {
+  if (text.length > 4_000) return { ok: false, message: '名单太长。' }
+  const disk = load()
+  disk.sensitive = phrasesOf({ sensitive: text.split(/\r?\n/) })
+  save(disk)
+  return { ok: true, state: readState() }
+}
+
+export function saveSkillDir(dir: string): { ok: true; state: KernelState } | { ok: false; message: string } {
+  const trimmed = dir.trim()
+  if (trimmed.length > 300) return { ok: false, message: '路径太长。' }
+  if (trimmed !== '') {
+    try {
+      if (!fs.statSync(trimmed).isDirectory()) return { ok: false, message: '技能目录不是文件夹。' }
+    } catch {
+      return { ok: false, message: '找不到这个目录。' }
+    }
+  }
+  const disk = load()
+  disk.skillDir = trimmed
+  save(disk)
+  return { ok: true, state: readState() }
 }

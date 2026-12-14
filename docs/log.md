@@ -10,4 +10,8 @@ Compared the first session of DeepSeek Harness, Claude Code on the desktop, and 
 
 The kernel landed in the Electron main process. The renderer only sends the user line and the approval. The key is stored with `safeStorage`. `read_file` and `propose_edit` cannot leave the folder. A proposed edit is written only after the user accepts it, and the file is read again at that moment so a changed file is not overwritten with a stale diff.
 
-The same turn now continues after that decision. `run_command` asks before PowerShell starts, then returns the exit code and output to the model. The model can take another step in that turn. Closing the window still drops the conversation.
+The same turn now continues after that decision. `run_command` asks before PowerShell starts, then returns the exit code and output to the model. The model can take another step in that turn.
+
+Each session is now an append-only jsonl log. Restarting replays it, so the feed is a projection of that log rather than memory that dies with the window. The key is scrubbed before any event is written. Glob and grep stay inside the workspace. Whole-file write asks before it writes. A sensitive command asks a second time after Run. `GUAI.md`, `AGENTS.md`, and skill names enter the prompt; skill bodies wait for `read_skill`. Stop aborts the current step, a line typed during a tool step is queued into the same session, and an over-long transcript is folded into a summary event. The header shows usage, or an estimated character count when the stream has none. Approval is still not a sandbox.
+
+The planning notes are one canvas with three sections, copied into [plan.md](plan.md), [estimate.md](estimate.md), and [first-step.md](first-step.md). The estimate stays the 2026-12-11 snapshot from before this kernel. The plan page marks what this build already covers.

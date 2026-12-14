@@ -1,7 +1,11 @@
 import { BrowserWindow, dialog, ipcMain } from 'electron'
-import { isRunning, resetSessions, resolveProposal, runTurn } from './chat'
-import { readState, saveApi, saveWorkspace } from './store'
-import type { KernelEvent } from '../shared/kernel'
+import { emptyUsage, type KernelEvent, type KernelResult } from '../shared/kernel'
+import { isRunning, resetSessions, resolveProposal, runTurn, stopRun } from './chat'
+import { gitNumstat } from './git'
+import { savePosts } from './history-file'
+import { loadSessionSnapshot } from './log'
+import { listSkills } from './skills'
+import { readState, saveApi, saveSensitive, saveSkillDir, saveWorkspace, sessionsDir } from './store'
 
 function text(value: unknown, max: number): string | null {
   if (typeof value !== 'string') return null
@@ -10,8 +14,28 @@ function text(value: unknown, max: number): string | null {
   return trimmed
 }
 
+function sessionView() {
+  const state = readState()
+  const snapshot = loadSessionSnapshot(sessionsDir())
+  const posts = snapshot.posts.filter((post) => !state.workspace || post.workspace === state.workspace)
+  const usage: Record<string, typeof emptyUsage> = {}
+  for (const post of posts) usage[post.id] = snapshot.usage[post.id] ?? emptyUsage
+  return { posts, usage }
+}
+
 export function registerKernel(): void {
   ipcMain.handle('kernel:get-state', () => readState())
+
+  ipcMain.handle('kernel:get-history', () => sessionView().posts)
+
+  ipcMain.handle('kernel:sessions', () => sessionView())
+
+  ipcMain.handle('kernel:save-history', (_event, raw: unknown) => {
+    const body = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null
+    const workspace = text(body?.workspace, 1024)
+    if (!workspace) return
+    savePosts(workspace, body?.posts)
+  })
 
   ipcMain.handle('kernel:save-api', (_event, raw: unknown) => {
     const body = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null
@@ -20,6 +44,39 @@ export function registerKernel(): void {
     if (!baseUrl || !model) return { ok: false, message: '接口地址或模型无效。' }
     const key = typeof body?.key === 'string' ? body.key : undefined
     return saveApi({ baseUrl, model, key })
+  })
+
+  ipcMain.handle('kernel:save-sensitive', (_event, raw: unknown) => {
+    if (typeof raw !== 'string') return { ok: false, message: '请求无效。' }
+    return saveSensitive(raw)
+  })
+
+  ipcMain.handle('kernel:save-skill-dir', (_event, raw: unknown) => {
+    if (typeof raw !== 'string') return { ok: false, message: '请求无效。' }
+    return saveSkillDir(raw)
+  })
+
+  ipcMain.handle('kernel:skills', () => {
+    const state = readState()
+    const roots: { path: string; source: 'workspace' | 'directory' }[] = []
+    if (state.skillDir.trim()) roots.push({ path: state.skillDir.trim(), source: 'directory' })
+    if (state.workspace) roots.push({ path: state.workspace, source: 'workspace' })
+    return listSkills(roots).map((skill) => ({
+      name: skill.name,
+      description: skill.description,
+      source: skill.source === 'workspace' ? '工作区' : '技能目录'
+    }))
+  })
+
+  ipcMain.handle('kernel:diff', (_event, raw: unknown) => {
+    const folder = typeof raw === 'string' && raw.trim() ? raw.trim() : readState().workspace
+    if (!folder) return { ok: false as const, message: '还没有文件夹。' }
+    return gitNumstat(folder)
+  })
+
+  ipcMain.handle('kernel:stop', () => {
+    stopRun()
+    return { ok: true as const }
   })
 
   ipcMain.handle('kernel:choose-workspace', async () => {
@@ -41,13 +98,16 @@ export function registerKernel(): void {
     const turnId = text(body?.turnId, 80)
     const message = text(body?.text, 20_000)
     if (!postId || !turnId || !message) return { ok: false, message: '请求无效。' }
+    const userTurnId = text(body?.userTurnId, 80) ?? `${turnId}-user`
     const emit = (payload: KernelEvent) => {
       if (!event.sender.isDestroyed()) event.sender.send('kernel:event', payload)
     }
+    let result: KernelResult = { ok: false, message: '没有连上模型接口。' }
     try {
-      return await runTurn({ postId, turnId, text: message }, emit)
+      result = await runTurn({ postId, turnId, userTurnId, text: message }, emit)
+      return result
     } finally {
-      emit({ type: 'done', postId, turnId })
+      if (!(result.ok && result.queued)) emit({ type: 'done', postId, turnId })
     }
   })
 

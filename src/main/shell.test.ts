@@ -3,12 +3,23 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
+import { commandConfirmAction } from '../shared/kernel'
 import { commandIsSensitive, runCommand } from './shell'
 
 test('sensitive commands match the fixed phrases', () => {
   assert.equal(commandIsSensitive('git push --force origin main'), true)
   assert.equal(commandIsSensitive('RM -RF ./dist'), true)
   assert.equal(commandIsSensitive('npm test'), false)
+})
+
+test('a sensitive command asks a second time before it runs', () => {
+  assert.equal(commandConfirmAction('git push --force origin main', 'first', true), 'ask-again')
+  assert.equal(commandConfirmAction('git push --force origin main', 'second', true), 'run')
+  assert.equal(commandConfirmAction('git push --force origin main', 'first', false), 'reject')
+  assert.equal(commandConfirmAction('npm test', 'first', true), 'run')
+  assert.equal(commandConfirmAction('mkfs.ext4 /dev/sdb', 'second', false), 'reject')
+  assert.equal(commandConfirmAction('format c:', 'first', true, ['format ']), 'ask-again')
+  assert.equal(commandConfirmAction('format c:', 'second', true, ['format ']), 'run')
 })
 
 test('a command starts in the workspace and an empty command does not run', async () => {
