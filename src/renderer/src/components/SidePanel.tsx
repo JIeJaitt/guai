@@ -42,23 +42,35 @@ function useStoredText(key: string): [string, (value: string) => void] {
   return [text, update]
 }
 
+const primaryTabs: { id: TabId; label: string }[] = [
+  { id: 'files', label: '文件' },
+  { id: 'changes', label: '改动' },
+  { id: 'terminal', label: '终端' }
+]
+
 export function SidePanel({ post, changes, workspace }: { post: Post | null; changes: DiffResult | null; workspace: string | null }) {
   const [tab, setTab] = useState<TabId>('files')
+  const [moreOpen, setMoreOpen] = useState(false)
+  const moreTabs = tabs.filter((item) => !primaryTabs.some((primary) => primary.id === item.id))
+  const moreActive = moreTabs.some((item) => item.id === tab)
 
   return (
     <aside className="flex w-[380px] shrink-0 flex-col border-l border-line bg-card">
-      <div className="flex shrink-0 flex-wrap gap-1 border-b border-line px-2 py-2">
-        {tabs.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            aria-pressed={tab === item.id}
-            onClick={() => setTab(item.id)}
-            className={`h-7 shrink-0 rounded-[6px] px-2 text-[13px] ${tab === item.id ? 'bg-[#e4e4e4] font-bold text-ink' : 'text-muted hover:bg-[#f2f2f2]'}`}
-          >
-            {item.label}
-          </button>
+      <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-line px-2 py-2">
+        {primaryTabs.map((item) => (
+          <TabButton key={item.id} label={item.label} pressed={tab === item.id} onClick={() => setTab(item.id)} />
         ))}
+        <button
+          type="button"
+          aria-expanded={moreOpen || moreActive}
+          onClick={() => setMoreOpen((open) => !open)}
+          className={`h-7 shrink-0 rounded-[6px] px-2 text-[13px] ${moreOpen || moreActive ? 'text-ink' : 'text-muted hover:bg-[#f2f2f2]'}`}
+        >
+          更多
+        </button>
+        {moreOpen || moreActive
+          ? moreTabs.map((item) => <TabButton key={item.id} label={item.label} pressed={tab === item.id} onClick={() => setTab(item.id)} />)
+          : null}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
         {tab === 'chat' ? <ChatPane post={post} /> : null}
@@ -74,6 +86,19 @@ export function SidePanel({ post, changes, workspace }: { post: Post | null; cha
         {tab === 'agents' ? <AgentsPane /> : null}
       </div>
     </aside>
+  )
+}
+
+function TabButton({ label, pressed, onClick }: { label: string; pressed: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={pressed}
+      onClick={onClick}
+      className={`h-7 shrink-0 rounded-[6px] px-2 text-[13px] ${pressed ? 'bg-[#e4e4e4] font-bold text-ink' : 'text-muted hover:bg-[#f2f2f2]'}`}
+    >
+      {label}
+    </button>
   )
 }
 

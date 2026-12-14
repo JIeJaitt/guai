@@ -283,6 +283,24 @@ export default function App() {
     }
   }
 
+  function composerGate(): { label: string; action: string; onAction: () => void } | null {
+    if (!workspace) {
+      return {
+        label: '先选一个文件夹。读文件和改文件都会落在那里。',
+        action: '选择文件夹',
+        onAction: () => void chooseWorkspace()
+      }
+    }
+    if (!hasKey) {
+      return {
+        label: '先保存密钥。密钥只留在这台电脑上。',
+        action: '保存密钥',
+        onAction: openSettings
+      }
+    }
+    return null
+  }
+
   function openSettings() {
     setSidebarOpen(true)
     setSettingsOpen(true)
@@ -511,6 +529,7 @@ export default function App() {
                 onModel={(name) => void chooseModel(name)}
                 onPickFile={pickFile}
                 onDecide={(proposalId, accept) => void decide(proposalId, accept)}
+                gate={composerGate()}
               />
             ) : (
               <div className="min-h-0 min-w-0 flex-1" />
@@ -518,7 +537,7 @@ export default function App() {
           ) : (
             <SkillsPage />
           )}
-          {settingsOpen ? null : <SidePanel post={opened} changes={changes} workspace={workspace} />}
+          {settingsOpen || !workspace ? null : <SidePanel post={opened} changes={changes} workspace={workspace} />}
           </div>
         </div>
       </div>

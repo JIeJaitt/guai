@@ -3,6 +3,8 @@ import { useState, type RefObject } from 'react'
 import type { Post } from '../sample'
 import { settings, type SettingId } from '../settings/catalog'
 
+const readySettingIds: SettingId[] = ['general', 'api', 'skills', 'agents', 'sensitive']
+
 // The profile picture stays out until it is a real setting.
 // import avatar from '../assets/avatar.png'
 
@@ -31,6 +33,32 @@ type Props = {
   onSelectSetting: (id: SettingId) => void
 }
 
+function SettingButton({
+  item,
+  active,
+  quiet,
+  onSelect
+}: {
+  item: (typeof settings)[number]
+  active: boolean
+  quiet?: boolean
+  onSelect: (id: SettingId) => void
+}) {
+  const Icon = item.icon
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect(item.id)}
+      className={`flex items-center gap-3 rounded-[4px] px-3 text-left ${
+        quiet ? 'py-1 text-[13px]' : 'py-[7px] text-[15px]'
+      } ${active ? 'bg-[#e4e4e4] text-ink' : quiet ? 'text-muted hover:bg-[#e8e8e8]' : 'text-ink hover:bg-[#e8e8e8]'}`}
+    >
+      <Icon size={quiet ? 14 : 16} strokeWidth={1.7} className="shrink-0" />
+      <span className="truncate">{item.label}</span>
+    </button>
+  )
+}
+
 export function Sidebar({
   current,
   settingsOpen,
@@ -50,6 +78,10 @@ export function Sidebar({
   onSelectSetting
 }: Props) {
   const [helpOpen, setHelpOpen] = useState(false)
+  const [laterOpen, setLaterOpen] = useState(false)
+  const readySettings = readySettingIds.map((id) => settings.find((item) => item.id === id)).filter((item) => item !== undefined)
+  const laterSettings = settings.filter((item) => !readySettingIds.includes(item.id))
+  const laterSelected = laterSettings.some((item) => item.id === settingId)
 
   if (settingsOpen) {
     return (
@@ -67,24 +99,25 @@ export function Sidebar({
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
           <div className="flex flex-col gap-0.5">
-            {settings.map((item) => {
-              const Icon = item.icon
-              const active = item.id === settingId
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onSelectSetting(item.id)}
-                  className={`flex items-center gap-3 rounded-[4px] px-3 py-[7px] text-left text-[15px] text-ink ${
-                    active ? 'bg-[#e4e4e4]' : 'hover:bg-[#e8e8e8]'
-                  }`}
-                >
-                  <Icon size={16} strokeWidth={1.7} className="shrink-0" />
-                  <span className="truncate">{item.label}</span>
-                </button>
-              )
-            })}
+            {readySettings.map((item) => (
+              <SettingButton key={item.id} item={item} active={item.id === settingId} onSelect={onSelectSetting} />
+            ))}
           </div>
+          <button
+            type="button"
+            aria-expanded={laterOpen || laterSelected}
+            onClick={() => setLaterOpen((open) => !open)}
+            className="mt-4 px-3 text-left text-[13px] text-muted"
+          >
+            以后
+          </button>
+          {laterOpen || laterSelected ? (
+            <div className="mt-1 flex flex-col gap-0.5">
+              {laterSettings.map((item) => (
+                <SettingButton key={item.id} item={item} active={item.id === settingId} quiet onSelect={onSelectSetting} />
+              ))}
+            </div>
+          ) : null}
           <div className="mt-5 px-3 text-[13px] text-muted">guai 0.1.0</div>
         </div>
       </aside>

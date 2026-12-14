@@ -79,3 +79,4 @@ One canvas beside the chat has three sections: the plan, the estimate, and the f
 - [features/agent.md](features/agent.md) and [features/agent.zh.md](features/agent.zh.md), what a feature document in that directory records. Each spec is an English file and a Chinese file. The first pair is [features/ask-plan-debug-multitask.md](features/ask-plan-debug-multitask.md) and [features/ask-plan-debug-multitask.zh.md](features/ask-plan-debug-multitask.zh.md).
 - [estimate.md](estimate.md), the 2026-12-11 person-day snapshot. It counted a kernel that was not connected yet.
 - [first-step.md](first-step.md), why the first demonstration is one approved edit in a real folder.
+- [todo.md](todo.md), why the kernel stays in the Electron main process.

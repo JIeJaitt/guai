@@ -1,4 +1,4 @@
-import { Bug, ChevronDown, ListTree, MessageCircleQuestion, Paperclip, Plus, Puzzle, Terminal, Users } from 'lucide-react'
+import { Bug, ChevronDown, ListTree, MessageCircleQuestion, Paperclip, Plus, Terminal, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { matchedSensitivePhrase } from '../../../shared/kernel'
 import type { CommandCard, PatchLine, Post, Turn } from '../sample'
@@ -20,9 +20,10 @@ type Props = {
   onModel: (model: string) => void
   onPickFile: () => Promise<string | null>
   onDecide?: (proposalId: string, accept: boolean) => void
+  gate?: { label: string; action: string; onAction: () => void } | null
 }
 
-export function Article({ opened, draft, onDraft, onSend, onStop, busy, focusToken, model, onModel, onPickFile, onDecide }: Props) {
+export function Article({ opened, draft, onDraft, onSend, onStop, busy, focusToken, model, onModel, onPickFile, onDecide, gate = null }: Props) {
   if (opened) {
     return (
       <Detail
@@ -36,6 +37,7 @@ export function Article({ opened, draft, onDraft, onSend, onStop, busy, focusTok
         onModel={onModel}
         onPickFile={onPickFile}
         onDecide={onDecide}
+        gate={gate}
       />
     )
   }
@@ -50,6 +52,7 @@ export function Article({ opened, draft, onDraft, onSend, onStop, busy, focusTok
       model={model}
       onModel={onModel}
       onPickFile={onPickFile}
+      gate={gate}
     />
   )
 }
@@ -63,7 +66,8 @@ function Feed({
   focusToken,
   model,
   onModel,
-  onPickFile
+  onPickFile,
+  gate
 }: {
   draft: string
   onDraft: (value: string) => void
@@ -74,11 +78,20 @@ function Feed({
   model: string
   onModel: (model: string) => void
   onPickFile: () => Promise<string | null>
+  gate: { label: string; action: string; onAction: () => void } | null
 }) {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex min-h-0 flex-1 items-center justify-center px-8">
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-8">
         <p className="text-[15px] text-muted">把事情放在这里，它会接着做完。</p>
+        {gate ? (
+          <>
+            <p className="max-w-[42ch] text-center text-[15px] leading-7">{gate.label}</p>
+            <button type="button" onClick={gate.onAction} className={primaryButton}>
+              {gate.action}
+            </button>
+          </>
+        ) : null}
       </div>
       <div className="shrink-0 px-4 pb-3">
         <Composer
@@ -107,7 +120,8 @@ function Detail({
   model,
   onModel,
   onPickFile,
-  onDecide
+  onDecide,
+  gate
 }: {
   post: Post
   draft: string
@@ -119,6 +133,7 @@ function Detail({
   onModel: (model: string) => void
   onPickFile: () => Promise<string | null>
   onDecide?: (proposalId: string, accept: boolean) => void
+  gate: { label: string; action: string; onAction: () => void } | null
 }) {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -130,6 +145,14 @@ function Detail({
         </div>
       </div>
       <div className="shrink-0 border-t border-line px-4 py-3">
+        {gate ? (
+          <div className="mb-2 flex items-center justify-between gap-3">
+            <p className="text-[13px] leading-6 text-muted">{gate.label}</p>
+            <button type="button" onClick={gate.onAction} className={primaryButton}>
+              {gate.action}
+            </button>
+          </div>
+        ) : null}
         <Composer draft={draft} onDraft={onDraft} onSend={onSend} onStop={onStop} busy={busy} model={model} onModel={onModel} onPickFile={onPickFile} />
       </div>
     </div>
@@ -362,9 +385,18 @@ function Composer({
     window.setTimeout(() => field.current?.focus(), 0)
   }
 
+  const activeMode = composerModes.find((mode) => draft.startsWith(mode.prefix)) ?? null
+
   function useMode(prefix: string) {
-    writeDraft(draft.startsWith(prefix) ? draft : `${prefix}${draft}`)
+    const current = composerModes.find((mode) => draft.startsWith(mode.prefix))
+    const body = current ? draft.slice(current.prefix.length) : draft
+    writeDraft(body.startsWith(prefix) ? body : `${prefix}${body}`)
     setMenu(null)
+  }
+
+  function clearMode() {
+    if (!activeMode) return
+    onDraft(draft.slice(activeMode.prefix.length))
   }
 
   async function attachFile() {
@@ -406,16 +438,29 @@ function Composer({
         className="max-h-40 min-h-[56px] w-full resize-none bg-transparent text-[15px] leading-7 text-ink placeholder:text-muted"
       />
       <div className="flex items-center justify-between gap-2">
-        <button
-          type="button"
-          aria-label="追加"
-          aria-haspopup="menu"
-          aria-expanded={menu === 'plus'}
-          onClick={() => setMenu((current) => (current === 'plus' ? null : 'plus'))}
-          className="flex h-8 w-8 items-center justify-center rounded-full text-ink hover:bg-[#f2f2f2]"
-        >
-          <Plus size={18} strokeWidth={1.7} />
-        </button>
+        <div className="flex min-w-0 items-center gap-1">
+          <button
+            type="button"
+            aria-label="追加"
+            aria-haspopup="menu"
+            aria-expanded={menu === 'plus'}
+            onClick={() => setMenu((current) => (current === 'plus' ? null : 'plus'))}
+            className="flex h-8 w-8 items-center justify-center rounded-full text-ink hover:bg-[#f2f2f2]"
+          >
+            <Plus size={18} strokeWidth={1.7} />
+          </button>
+          {activeMode ? (
+            <button
+              type="button"
+              aria-label={`退出${activeMode.label}`}
+              onClick={clearMode}
+              className="flex h-7 max-w-[140px] items-center gap-1 rounded-[6px] bg-[#f2f2f2] px-2 text-[13px] text-ink"
+            >
+              <span className="truncate">{activeMode.label}</span>
+              <X size={12} strokeWidth={1.8} />
+            </button>
+          ) : null}
+        </div>
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -458,13 +503,6 @@ function Composer({
               </button>
             )
           })}
-          <div className="flex items-start gap-2 px-3 py-2 text-muted" aria-disabled="true">
-            <Users size={16} strokeWidth={1.7} className="mt-0.5 shrink-0" />
-            <span>
-              <span className="block text-[15px]">多任务</span>
-              <span className="block text-[13px]">还不能用</span>
-            </span>
-          </div>
           <button type="button" role="menuitem" onClick={() => void attachFile()} className="flex w-full items-start gap-2 px-3 py-2 text-left hover:bg-[#f2f2f2]">
             <Paperclip size={16} strokeWidth={1.7} className="mt-0.5 shrink-0" />
             <span>
@@ -479,13 +517,6 @@ function Composer({
               <span className="block text-[13px] text-muted">在这句话里写上要跑的命令</span>
             </span>
           </button>
-          <div className="flex items-start gap-2 px-3 py-2 text-muted" aria-disabled="true">
-            <Puzzle size={16} strokeWidth={1.7} className="mt-0.5 shrink-0" />
-            <span>
-              <span className="block text-[15px]">MCP</span>
-              <span className="block text-[13px]">还不能用</span>
-            </span>
-          </div>
         </div>
       ) : null}
       {menu === 'model' ? (

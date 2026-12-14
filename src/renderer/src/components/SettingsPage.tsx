@@ -29,11 +29,11 @@ const kindLabels: Record<ApiKind, string> = {
 }
 
 const kindPlaceholders: Record<ApiKind, { url: string; model: string }> = {
-  llm: { url: 'https://api.deepseek.com', model: 'deepseek-chat' },
-  image: { url: 'https://api.openai.com/v1', model: 'gpt-image-1' },
-  decision: { url: 'https://api.deepseek.com', model: 'deepseek-chat' },
-  embedding: { url: 'https://api.jina.ai/v1', model: 'jina-embeddings-v3' },
-  rerank: { url: 'https://api.jina.ai/v1', model: 'jina-reranker-v2' }
+  llm: { url: '例如 https://api.example.com', model: '例如模型名' },
+  image: { url: '例如 https://api.example.com/v1', model: '例如画图模型' },
+  decision: { url: '例如 https://api.example.com', model: '例如模型名' },
+  embedding: { url: '例如 https://api.example.com/v1', model: '例如嵌入模型' },
+  rerank: { url: '例如 https://api.example.com/v1', model: '例如重排模型' }
 }
 
 export function SettingsPage({ settingId, onApiSaved }: { settingId: SettingId; onApiSaved?: (state: KernelState) => void }) {
@@ -161,6 +161,7 @@ function ProfileList({ kind, onApiSaved }: { kind: ApiKind; onApiSaved?: (state:
   const [rows, setRows] = useState<ProfileRow[]>(() => (kind === 'llm' ? [starterRow()] : []))
   const [openId, setOpenId] = useState<string | null>(kind === 'llm' ? defaultLlmId : null)
   const [notice, setNotice] = useState('')
+  const [savedLine, setSavedLine] = useState('')
   const rowsRef = useRef(rows)
   const savedIds = useRef(new Set(kind === 'llm' ? [defaultLlmId] : []))
   const saveToken = useRef(0)
@@ -199,6 +200,7 @@ function ProfileList({ kind, onApiSaved }: { kind: ApiKind; onApiSaved?: (state:
     if (!bridge?.saveApis) {
       savedIds.current = new Set(ready.map((row) => row.id))
       setNotice('')
+      setSavedLine(keyId ? '密钥已保存在这台电脑上。' : '')
       return
     }
     const result = await bridge.saveApis({
@@ -223,6 +225,7 @@ function ProfileList({ kind, onApiSaved }: { kind: ApiKind; onApiSaved?: (state:
     remember(merged)
     savedIds.current = new Set(saved.map((row) => row.id))
     setNotice('')
+    setSavedLine(keyId ? '密钥已保存在这台电脑上。' : '')
     if (kind === 'llm') onApiSaved?.(result.state)
   }
 
@@ -283,6 +286,7 @@ function ProfileList({ kind, onApiSaved }: { kind: ApiKind; onApiSaved?: (state:
         </p>
       ) : null}
       {notice ? <p className="mb-3 text-[15px] leading-7 text-coral">{notice}</p> : null}
+      {savedLine && !notice ? <p className="mb-3 text-[15px] leading-7">{savedLine}</p> : null}
       <div className="mb-2 flex items-center justify-between gap-3">
         <div className="flex items-baseline gap-2">
           <h2 className="text-[15px] font-semibold">已保存</h2>
@@ -311,7 +315,13 @@ function ProfileList({ kind, onApiSaved }: { kind: ApiKind; onApiSaved?: (state:
                         <span className="block truncate text-[15px] font-semibold leading-5">{title}</span>
                         <span className="mt-0.5 block truncate text-[13px] leading-5 text-muted">{profileLine(row)}</span>
                       </button>
-                      <Switch checked={row.enabled} label={`${row.enabled ? '正在使用' : '改用'} ${title}`} onChange={(checked) => checked && enable(row.id)} />
+                      {row.enabled ? (
+                        <span className="shrink-0 text-[13px] text-muted">使用中</span>
+                      ) : (
+                        <button type="button" onClick={() => enable(row.id)} className="shrink-0 rounded-[6px] px-2 py-1 text-[13px] text-ink hover:bg-[#f3f3f3]">
+                          使用这份
+                        </button>
+                      )}
                       <button
                         type="button"
                         aria-expanded={open}
@@ -433,8 +443,9 @@ function RetrySettings() {
           <span className="text-[13px] leading-5 text-ink">间隔</span>
           <select
             value={seconds}
+            disabled={attempts === 0}
             onChange={(event) => commit({ attempts, seconds: Number(event.target.value) })}
-            className="mt-1.5 h-10 w-full rounded-[10px] border border-[#e4e4e4] bg-card px-3 text-[15px]"
+            className="mt-1.5 h-10 w-full rounded-[10px] border border-[#e4e4e4] bg-card px-3 text-[15px] disabled:opacity-40"
           >
             <option value={1}>1 秒</option>
             <option value={2}>2 秒</option>
