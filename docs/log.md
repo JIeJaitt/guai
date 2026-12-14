@@ -15,3 +15,9 @@ The same turn now continues after that decision. `run_command` asks before Power
 Each session is now an append-only jsonl log. Restarting replays it, so the feed is a projection of that log rather than memory that dies with the window. The key is scrubbed before any event is written. Glob and grep stay inside the workspace. Whole-file write asks before it writes. A sensitive command asks a second time after Run. `GUAI.md`, `AGENTS.md`, and skill names enter the prompt; skill bodies wait for `read_skill`. Stop aborts the current step, a line typed during a tool step is queued into the same session, and an over-long transcript is folded into a summary event. The header shows usage, or an estimated character count when the stream has none. Approval is still not a sandbox.
 
 The planning notes are one canvas with three sections, copied into [plan.md](plan.md), [estimate.md](estimate.md), and [first-step.md](first-step.md). The estimate stays the 2026-12-11 snapshot from before this kernel. The plan page marks what this build already covers.
+
+Settings can now store a command, arguments, and model for Claude Code, Codex, and Cursor Agent. `call_agent` asks once, then starts that program with an argument array in the workspace. The 子代理 page is still only a label.
+
+[plan.md](plan.md) now matches this build. P0 through P6 are in.
+
+Feature specs now live under [features/](features/agent.md). The first spec is Ask, Plan, Debug, and Multitask as one change: a session mode and tool policy, a debug phase list, and Git worktrees for parallel tasks. It is not implemented. The composer still only prepends an instruction. Each feature document is an English file and a Chinese `.zh.md` file with the same content.

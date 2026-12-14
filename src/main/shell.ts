@@ -3,6 +3,7 @@ import fs from 'fs'
 import { matchedSensitivePhrase } from '../shared/kernel'
 
 const maxCommandLength = 8_000
+const maxArgvLength = 30_000
 const maxOutputLength = 100_000
 
 export function commandIsSensitive(command: string): boolean {
@@ -18,6 +19,20 @@ export function runCommand(root: string, command: string, timeoutMs = 60_000, si
   if (signal?.aborted) return Promise.resolve({ ok: false, error: '已停止。' })
   if (trimmed === '') return Promise.resolve({ ok: false, error: '命令是空的。' })
   if (trimmed.length > maxCommandLength) return Promise.resolve({ ok: false, error: '命令太长。' })
+  return runArgv(root, 'powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', trimmed], timeoutMs, signal)
+}
+
+export function runArgv(
+  root: string,
+  file: string,
+  args: readonly string[],
+  timeoutMs = 60_000,
+  signal?: AbortSignal,
+  env?: Record<string, string>
+): Promise<CommandResult> {
+  if (signal?.aborted) return Promise.resolve({ ok: false, error: '已停止。' })
+  if (file.trim() === '') return Promise.resolve({ ok: false, error: '命令是空的。' })
+  if ([file, ...args].join(' ').length > maxArgvLength) return Promise.resolve({ ok: false, error: '命令太长。' })
 
   let cwd: string
   try {
@@ -28,10 +43,12 @@ export function runCommand(root: string, command: string, timeoutMs = 60_000, si
   }
 
   return new Promise((resolve) => {
-    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', trimmed], {
+    const child = spawn(file, args, {
       cwd,
       windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe']
+      shell: false,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      ...(env ? { env: { ...process.env, ...env } } : {})
     })
     let output = ''
     let timedOut = false
@@ -71,7 +88,9 @@ export function runCommand(root: string, command: string, timeoutMs = 60_000, si
 
     child.stdout?.on('data', append)
     child.stderr?.on('data', append)
-    child.on('error', () => finish({ ok: false, error: '命令没有跑起来。' }))
+    child.on('error', (error: NodeJS.ErrnoException) => {
+      finish({ ok: false, error: error.code === 'ENOENT' ? '找不到这个程序。' : '命令没有跑起来。' })
+    })
     child.on('close', (code) => finish({ ok: true, exitCode: code ?? 1, output, timedOut }))
     signal?.addEventListener('abort', onAbort)
     if (signal?.aborted) stop()

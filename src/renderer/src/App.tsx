@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Article } from './components/Article'
 import { MenuBar } from './components/MenuBar'
-import { Rail } from './components/Rail'
+import { SidePanel } from './components/SidePanel'
 import { Sidebar, type NavId } from './components/Sidebar'
 import { SettingsPage } from './components/SettingsPage'
 import type { FilePatch, Post, Turn } from './sample'
@@ -26,6 +26,8 @@ export default function App() {
   const [workspace, setWorkspace] = useState<string | null>(null)
   const [workspaceHint, setWorkspaceHint] = useState('')
   const [hasKey, setHasKey] = useState(false)
+  const [model, setModel] = useState('deepseek-chat')
+  const [baseUrl, setBaseUrl] = useState('https://api.deepseek.com')
   const [busy, setBusy] = useState(false)
   const [historyReady, setHistoryReady] = useState(false)
   const [usageByPost, setUsageByPost] = useState<Record<string, UsageTotals>>({})
@@ -117,6 +119,8 @@ export default function App() {
       if (generation !== loadGeneration.current) return
       setWorkspace(state.workspace)
       setHasKey(state.hasKey)
+      setModel(state.model)
+      setBaseUrl(state.baseUrl)
       const snapshot = await bridge.sessions()
       if (generation !== loadGeneration.current) return
       setList(snapshot.posts)
@@ -303,6 +307,25 @@ export default function App() {
     }
   }
 
+  async function chooseModel(next: string) {
+    const name = next.trim()
+    if (name === '' || name === model) return
+    const bridge = window.guai
+    if (!bridge) {
+      setModel(name)
+      return
+    }
+    const result = await bridge.saveApi({ baseUrl, model: name })
+    if (!result.ok) return
+    setModel(result.state.model)
+    setBaseUrl(result.state.baseUrl)
+  }
+
+  async function pickFile(): Promise<string | null> {
+    const result = await window.guai?.pickFile()
+    return result?.path ?? null
+  }
+
   function appendExchange(postId: string, userTurn: Turn, reply: Turn, createdAt: number, text: string, fresh: boolean) {
     if (fresh) {
       const post: Post = {
@@ -439,7 +462,7 @@ export default function App() {
         }}
         onNavigate={navigate}
       />
-      <div className="flex min-h-0 flex-1">
+      <div className={`flex min-h-0 flex-1 ${settingsOpen ? 'max-[760px]:flex-col' : ''}`}>
         {sidebarOpen ? <Sidebar
           current={nav}
           settingsOpen={settingsOpen}
@@ -468,6 +491,8 @@ export default function App() {
               settingId={settingId}
               onApiSaved={(state) => {
                 setHasKey(state.hasKey)
+                setModel(state.model)
+                setBaseUrl(state.baseUrl)
               }}
             />
           ) : nav === 'workspace' && !opened ? (
@@ -482,6 +507,9 @@ export default function App() {
                 onStop={stop}
                 busy={busy}
                 focusToken={composerFocus}
+                model={model}
+                onModel={(name) => void chooseModel(name)}
+                onPickFile={pickFile}
                 onDecide={(proposalId, accept) => void decide(proposalId, accept)}
               />
             ) : (
@@ -490,7 +518,7 @@ export default function App() {
           ) : (
             <SkillsPage />
           )}
-          {settingsOpen ? null : <Rail post={opened} changes={changes} />}
+          {settingsOpen ? null : <SidePanel post={opened} changes={changes} workspace={workspace} />}
           </div>
         </div>
       </div>

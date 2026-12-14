@@ -53,7 +53,7 @@ export function Sidebar({
 
   if (settingsOpen) {
     return (
-      <aside className="flex h-full w-[280px] shrink-0 flex-col border-r border-line bg-aside">
+      <aside className="flex h-full w-[280px] shrink-0 flex-col border-r border-line bg-aside max-[760px]:h-auto max-[760px]:max-h-[42%] max-[760px]:w-full max-[760px]:min-h-0 max-[760px]:border-r-0 max-[760px]:border-b">
         <div className="flex items-center gap-2 px-3 pt-4 pb-2">
           <button
             type="button"

@@ -1,3 +1,4 @@
+import { Bug, ChevronDown, ListTree, MessageCircleQuestion, Paperclip, Plus, Puzzle, Terminal, Users } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { matchedSensitivePhrase } from '../../../shared/kernel'
 import type { CommandCard, PatchLine, Post, Turn } from '../sample'
@@ -15,14 +16,42 @@ type Props = {
   onStop?: () => void
   busy?: boolean
   focusToken?: number
+  model: string
+  onModel: (model: string) => void
+  onPickFile: () => Promise<string | null>
   onDecide?: (proposalId: string, accept: boolean) => void
 }
 
-export function Article({ opened, draft, onDraft, onSend, onStop, busy, focusToken, onDecide }: Props) {
+export function Article({ opened, draft, onDraft, onSend, onStop, busy, focusToken, model, onModel, onPickFile, onDecide }: Props) {
   if (opened) {
-    return <Detail post={opened} draft={draft} onDraft={onDraft} onSend={onSend} onStop={onStop} busy={busy} onDecide={onDecide} />
+    return (
+      <Detail
+        post={opened}
+        draft={draft}
+        onDraft={onDraft}
+        onSend={onSend}
+        onStop={onStop}
+        busy={busy}
+        model={model}
+        onModel={onModel}
+        onPickFile={onPickFile}
+        onDecide={onDecide}
+      />
+    )
   }
-  return <Feed draft={draft} onDraft={onDraft} onSend={onSend} onStop={onStop} busy={busy} focusToken={focusToken} />
+  return (
+    <Feed
+      draft={draft}
+      onDraft={onDraft}
+      onSend={onSend}
+      onStop={onStop}
+      busy={busy}
+      focusToken={focusToken}
+      model={model}
+      onModel={onModel}
+      onPickFile={onPickFile}
+    />
+  )
 }
 
 function Feed({
@@ -31,7 +60,10 @@ function Feed({
   onSend,
   onStop,
   busy,
-  focusToken
+  focusToken,
+  model,
+  onModel,
+  onPickFile
 }: {
   draft: string
   onDraft: (value: string) => void
@@ -39,6 +71,9 @@ function Feed({
   onStop?: () => void
   busy?: boolean
   focusToken?: number
+  model: string
+  onModel: (model: string) => void
+  onPickFile: () => Promise<string | null>
 }) {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -46,7 +81,17 @@ function Feed({
         <p className="text-[15px] text-muted">把事情放在这里，它会接着做完。</p>
       </div>
       <div className="shrink-0 px-4 pb-3">
-        <Composer draft={draft} onDraft={onDraft} onSend={onSend} onStop={onStop} busy={busy} focusToken={focusToken} />
+        <Composer
+          draft={draft}
+          onDraft={onDraft}
+          onSend={onSend}
+          onStop={onStop}
+          busy={busy}
+          focusToken={focusToken}
+          model={model}
+          onModel={onModel}
+          onPickFile={onPickFile}
+        />
       </div>
     </div>
   )
@@ -59,6 +104,9 @@ function Detail({
   onSend,
   onStop,
   busy,
+  model,
+  onModel,
+  onPickFile,
   onDecide
 }: {
   post: Post
@@ -67,6 +115,9 @@ function Detail({
   onSend: () => void
   onStop?: () => void
   busy?: boolean
+  model: string
+  onModel: (model: string) => void
+  onPickFile: () => Promise<string | null>
   onDecide?: (proposalId: string, accept: boolean) => void
 }) {
   return (
@@ -79,7 +130,7 @@ function Detail({
         </div>
       </div>
       <div className="shrink-0 border-t border-line px-4 py-3">
-        <Composer draft={draft} onDraft={onDraft} onSend={onSend} onStop={onStop} busy={busy} />
+        <Composer draft={draft} onDraft={onDraft} onSend={onSend} onStop={onStop} busy={busy} model={model} onModel={onModel} onPickFile={onPickFile} />
       </div>
     </div>
   )
@@ -145,11 +196,11 @@ function CommandBlock({
   useEffect(() => {
     setLocked(false)
   }, [command.status])
-  const phrase = command.phrase || matchedSensitivePhrase(command.command)
+  const phrase = command.sensitive ? command.phrase || matchedSensitivePhrase(command.command) : null
   const askingAgain = command.status === 'confirm'
   return (
     <div className="my-3 overflow-hidden rounded-[6px] border border-line">
-      <div className="border-b border-line px-3 py-2 font-mono text-[13px] text-muted">{command.command}</div>
+      <div className="overflow-x-auto border-b border-line px-3 py-2 font-mono text-[13px] text-muted">{command.command}</div>
       {askingAgain ? (
         <p className="px-3 pt-2 text-[13px] text-coral">再确认一次。这条命令包含 {phrase ?? '敏感词'}。</p>
       ) : phrase ? (
@@ -250,13 +301,24 @@ function Patch({
   )
 }
 
+const composerModes = [
+  { id: 'plan', label: '计划', hint: '先写出做法，先不改文件', prefix: '先写出做法，确认后再改文件。\n', icon: ListTree },
+  { id: 'debug', label: '调试', hint: '找出原因，先不改文件', prefix: '找出原因，先不要改文件。\n', icon: Bug },
+  { id: 'ask', label: '询问', hint: '只回答，不改文件也不跑命令', prefix: '只回答问题，不要改文件，也不要跑命令。\n', icon: MessageCircleQuestion }
+] as const
+
+const modelChoices = ['deepseek-chat', 'deepseek-reasoner']
+
 function Composer({
   draft,
   onDraft,
   onSend,
   onStop,
   busy,
-  focusToken
+  focusToken,
+  model,
+  onModel,
+  onPickFile
 }: {
   draft: string
   onDraft: (value: string) => void
@@ -264,19 +326,68 @@ function Composer({
   onStop?: () => void
   busy?: boolean
   focusToken?: number
+  model: string
+  onModel: (model: string) => void
+  onPickFile: () => Promise<string | null>
 }) {
   const field = useRef<HTMLTextAreaElement>(null)
+  const formRef = useRef<HTMLFormElement>(null)
+  const [menu, setMenu] = useState<'plus' | 'model' | null>(null)
+  const [customModel, setCustomModel] = useState('')
+  const choices = Array.from(new Set([model, ...modelChoices].filter((item) => item.trim() !== '')))
 
   useEffect(() => {
     if (!focusToken) return
     field.current?.focus()
   }, [focusToken])
 
+  useEffect(() => {
+    if (!menu) return
+    function onPointer(event: MouseEvent) {
+      if (!formRef.current?.contains(event.target as Node)) setMenu(null)
+    }
+    function onKey(event: KeyboardEvent) {
+      if (event.key === 'Escape') setMenu(null)
+    }
+    window.addEventListener('mousedown', onPointer)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('mousedown', onPointer)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [menu])
+
+  function writeDraft(next: string) {
+    onDraft(next)
+    window.setTimeout(() => field.current?.focus(), 0)
+  }
+
+  function useMode(prefix: string) {
+    writeDraft(draft.startsWith(prefix) ? draft : `${prefix}${draft}`)
+    setMenu(null)
+  }
+
+  async function attachFile() {
+    setMenu(null)
+    const picked = await onPickFile()
+    if (!picked) return
+    const line = `文件：${picked}`
+    writeDraft(draft.includes(line) ? draft : draft.trim() ? `${draft.trim()}\n${line}` : line)
+  }
+
+  function attachCommand() {
+    const line = '请运行：'
+    writeDraft(draft.trim().endsWith(line) ? draft : draft.trim() ? `${draft.trim()}\n${line}` : line)
+    setMenu(null)
+  }
+
   return (
     <form
-      className="flex w-full flex-col gap-2 rounded-[10px] border border-line bg-card px-3 py-2"
+      ref={formRef}
+      className="relative flex w-full flex-col gap-2 rounded-[10px] border border-line bg-card px-3 py-2"
       onSubmit={(event) => {
         event.preventDefault()
+        setMenu(null)
         onSend()
       }}
     >
@@ -294,16 +405,126 @@ function Composer({
         placeholder="写下来…"
         className="max-h-40 min-h-[56px] w-full resize-none bg-transparent text-[15px] leading-7 text-ink placeholder:text-muted"
       />
-      <div className="flex justify-end gap-2">
-        {busy && onStop ? (
-          <button type="button" onClick={onStop} className={quietButton}>
-            停止
-          </button>
-        ) : null}
-        <button type="submit" disabled={draft.trim() === ''} className={primaryButton}>
-          发送
+      <div className="flex items-center justify-between gap-2">
+        <button
+          type="button"
+          aria-label="追加"
+          aria-haspopup="menu"
+          aria-expanded={menu === 'plus'}
+          onClick={() => setMenu((current) => (current === 'plus' ? null : 'plus'))}
+          className="flex h-8 w-8 items-center justify-center rounded-full text-ink hover:bg-[#f2f2f2]"
+        >
+          <Plus size={18} strokeWidth={1.7} />
         </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            aria-label="当前模型"
+            aria-haspopup="listbox"
+            aria-expanded={menu === 'model'}
+            onClick={() => setMenu((current) => (current === 'model' ? null : 'model'))}
+            className="flex h-8 max-w-[220px] items-center gap-1 rounded-[6px] px-2 text-[13px] text-ink hover:bg-[#f2f2f2]"
+          >
+            <span className="truncate">{model}</span>
+            <ChevronDown size={14} strokeWidth={1.7} className="shrink-0" />
+          </button>
+          {busy && onStop ? (
+            <button type="button" onClick={onStop} className={quietButton}>
+              停止
+            </button>
+          ) : null}
+          <button type="submit" disabled={draft.trim() === ''} className={primaryButton}>
+            发送
+          </button>
+        </div>
       </div>
+      {menu === 'plus' ? (
+        <div role="menu" aria-label="追加" className="absolute bottom-full left-3 z-20 mb-2 w-[280px] rounded-[10px] border border-line bg-card py-1 shadow-[0_8px_24px_rgba(0,0,0,0.08)]">
+          {composerModes.map((mode) => {
+            const Icon = mode.icon
+            return (
+              <button
+                key={mode.id}
+                type="button"
+                role="menuitem"
+                onClick={() => useMode(mode.prefix)}
+                className="flex w-full items-start gap-2 px-3 py-2 text-left hover:bg-[#f2f2f2]"
+              >
+                <Icon size={16} strokeWidth={1.7} className="mt-0.5 shrink-0" />
+                <span>
+                  <span className="block text-[15px]">{mode.label}</span>
+                  <span className="block text-[13px] text-muted">{mode.hint}</span>
+                </span>
+              </button>
+            )
+          })}
+          <div className="flex items-start gap-2 px-3 py-2 text-muted" aria-disabled="true">
+            <Users size={16} strokeWidth={1.7} className="mt-0.5 shrink-0" />
+            <span>
+              <span className="block text-[15px]">多任务</span>
+              <span className="block text-[13px]">还不能用</span>
+            </span>
+          </div>
+          <button type="button" role="menuitem" onClick={() => void attachFile()} className="flex w-full items-start gap-2 px-3 py-2 text-left hover:bg-[#f2f2f2]">
+            <Paperclip size={16} strokeWidth={1.7} className="mt-0.5 shrink-0" />
+            <span>
+              <span className="block text-[15px]">附加文件</span>
+              <span className="block text-[13px] text-muted">把路径写进这句话</span>
+            </span>
+          </button>
+          <button type="button" role="menuitem" onClick={attachCommand} className="flex w-full items-start gap-2 px-3 py-2 text-left hover:bg-[#f2f2f2]">
+            <Terminal size={16} strokeWidth={1.7} className="mt-0.5 shrink-0" />
+            <span>
+              <span className="block text-[15px]">命令</span>
+              <span className="block text-[13px] text-muted">在这句话里写上要跑的命令</span>
+            </span>
+          </button>
+          <div className="flex items-start gap-2 px-3 py-2 text-muted" aria-disabled="true">
+            <Puzzle size={16} strokeWidth={1.7} className="mt-0.5 shrink-0" />
+            <span>
+              <span className="block text-[15px]">MCP</span>
+              <span className="block text-[13px]">还不能用</span>
+            </span>
+          </div>
+        </div>
+      ) : null}
+      {menu === 'model' ? (
+        <div role="listbox" aria-label="当前模型" className="absolute right-3 bottom-full z-20 mb-2 w-[240px] rounded-[10px] border border-line bg-card py-1 shadow-[0_8px_24px_rgba(0,0,0,0.08)]">
+          {choices.map((choice) => (
+            <button
+              key={choice}
+              type="button"
+              role="option"
+              aria-selected={choice === model}
+              onClick={() => {
+                onModel(choice)
+                setMenu(null)
+              }}
+              className={`block w-full truncate px-3 py-2 text-left text-[15px] hover:bg-[#f2f2f2] ${choice === model ? 'font-bold' : ''}`}
+            >
+              {choice}
+            </button>
+          ))}
+          <label className="block px-3 py-2">
+            <span className="text-[13px] text-muted">其他模型</span>
+            <input
+              value={customModel}
+              onChange={(event) => setCustomModel(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter') return
+                event.preventDefault()
+                const name = customModel.trim()
+                if (name === '') return
+                onModel(name)
+                setCustomModel('')
+                setMenu(null)
+              }}
+              placeholder="输入名称后回车"
+              className="mt-1 h-8 w-full rounded-[6px] border border-line px-2 text-[15px] text-ink placeholder:text-muted"
+            />
+          </label>
+        </div>
+      ) : null}
     </form>
   )
 }

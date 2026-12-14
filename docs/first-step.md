@@ -1,10 +1,10 @@
 # First step
 
-Repo copy of the first-step section in the `guai-plan` canvas. The canvas is the interactive view. This page is the copy that stays with the repository.
+Repository copy of the first-step comparison. The `guai-plan` canvas is an earlier interactive view and does not include the later status below.
 
 Dated 2026-12-14. The step is: pick a local folder, have the model change one file in it, and write that file only after the user approves the diff on the existing card. A chat with no folder is not the coding entry of the three products below.
 
-The [current build](README.md) is this step, plus a command that also waits for approval and a turn that continues after the decision. The terminal, MCP, skills, and subagents are still out.
+The [current build](README.md) includes this step. It also searches, writes a whole file after approval, runs an approved command, reads `GUAI.md`, `AGENTS.md`, and skill names, restores the session from jsonl, and can launch a local Claude, Codex, or Cursor agent. MCP and the 子代理 page are still labels. The next slice is plan mode, in [plan.md](plan.md).
 
 ## What the three products do first
 

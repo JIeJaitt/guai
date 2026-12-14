@@ -1,3 +1,9 @@
+import type { ApiProfile, RetryPolicy } from './apis'
+import type { LocalAgentProfile } from './agents'
+
+export type { ApiProfile, RetryPolicy } from './apis'
+export type { LocalAgentProfile } from './agents'
+
 export type PatchLine = {
   kind: 'ctx' | 'add' | 'del'
   text: string
@@ -37,6 +43,9 @@ export type KernelState = {
   workspace: string | null
   skillDir: string
   sensitivePhrases: string[]
+  agents: LocalAgentProfile[]
+  apis: ApiProfile[]
+  retry: RetryPolicy
 }
 
 export type KernelResult = { ok: true; queued?: boolean } | { ok: false; message: string }
@@ -70,6 +79,16 @@ export function formatUsage(usage: UsageTotals): string {
 export type NumstatFile = { path: string; add: number; del: number }
 
 export type DiffResult = { ok: true; files: NumstatFile[] } | { ok: false; message: string }
+
+export type FileListResult = { ok: true; paths: string[] } | { ok: false; message: string }
+
+export type PullRequest = { number: number; title: string; url: string; state: string }
+
+export type PullResult = { ok: true; pulls: PullRequest[] } | { ok: false; message: string }
+
+export type TerminalResult =
+  | { ok: true; exitCode: number; output: string }
+  | { ok: false; message: string; needsConfirm?: boolean; phrase?: string | null }
 
 export type SkillSummary = { name: string; description: string; source: string }
 

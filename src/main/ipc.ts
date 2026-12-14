@@ -1,11 +1,15 @@
 import { BrowserWindow, dialog, ipcMain } from 'electron'
-import { emptyUsage, type KernelEvent, type KernelResult } from '../shared/kernel'
+import path from 'path'
+import { emptyUsage, matchedSensitivePhrase, type KernelEvent, type KernelResult } from '../shared/kernel'
 import { isRunning, resetSessions, resolveProposal, runTurn, stopRun } from './chat'
-import { gitNumstat } from './git'
+import { listWorkspaceFiles } from './files'
+import { gitNumstat, listPullRequests } from './git'
+import { runCommand } from './shell'
 import { savePosts } from './history-file'
 import { loadSessionSnapshot } from './log'
 import { listSkills } from './skills'
-import { readState, saveApi, saveSensitive, saveSkillDir, saveWorkspace, sessionsDir } from './store'
+import { isApiKind } from '../shared/apis'
+import { readState, saveAgents, saveApi, saveApis, saveRetry, saveSensitive, saveSkillDir, saveWorkspace, sessionsDir } from './store'
 
 function text(value: unknown, max: number): string | null {
   if (typeof value !== 'string') return null
@@ -46,6 +50,14 @@ export function registerKernel(): void {
     return saveApi({ baseUrl, model, key })
   })
 
+  ipcMain.handle('kernel:save-apis', (_event, raw: unknown) => {
+    const body = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null
+    if (!body || !isApiKind(body.kind)) return { ok: false, message: '接口种类无效。' }
+    return saveApis(body.kind, body.profiles)
+  })
+
+  ipcMain.handle('kernel:save-retry', (_event, raw: unknown) => saveRetry(raw))
+
   ipcMain.handle('kernel:save-sensitive', (_event, raw: unknown) => {
     if (typeof raw !== 'string') return { ok: false, message: '请求无效。' }
     return saveSensitive(raw)
@@ -55,6 +67,8 @@ export function registerKernel(): void {
     if (typeof raw !== 'string') return { ok: false, message: '请求无效。' }
     return saveSkillDir(raw)
   })
+
+  ipcMain.handle('kernel:save-agents', (_event, raw: unknown) => saveAgents(raw))
 
   ipcMain.handle('kernel:skills', () => {
     const state = readState()
@@ -68,6 +82,31 @@ export function registerKernel(): void {
     }))
   })
 
+  ipcMain.handle('kernel:files', () => {
+    const folder = readState().workspace
+    if (!folder) return { ok: false as const, message: '还没有文件夹。' }
+    return listWorkspaceFiles(folder)
+  })
+
+  ipcMain.handle('kernel:pulls', () => {
+    const folder = readState().workspace
+    if (!folder) return { ok: false as const, message: '还没有文件夹。' }
+    return listPullRequests(folder)
+  })
+
+  ipcMain.handle('kernel:terminal', async (_event, raw: unknown) => {
+    const body = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null
+    const command = text(body?.command, 8_000)
+    if (!command) return { ok: false as const, message: '命令是空的。' }
+    const folder = readState().workspace
+    if (!folder) return { ok: false as const, message: '还没有文件夹。' }
+    const phrase = matchedSensitivePhrase(command, readState().sensitivePhrases)
+    if (phrase && body?.confirm !== true) return { ok: false as const, message: `这条命令里有 ${phrase}`, needsConfirm: true, phrase }
+    const ran = await runCommand(folder, command)
+    if (!ran.ok) return { ok: false as const, message: ran.error }
+    return { ok: true as const, exitCode: ran.exitCode, output: ran.output.slice(0, 20_000) }
+  })
+
   ipcMain.handle('kernel:diff', (_event, raw: unknown) => {
     const folder = typeof raw === 'string' && raw.trim() ? raw.trim() : readState().workspace
     if (!folder) return { ok: false as const, message: '还没有文件夹。' }
@@ -77,6 +116,24 @@ export function registerKernel(): void {
   ipcMain.handle('kernel:stop', () => {
     stopRun()
     return { ok: true as const }
+  })
+
+  ipcMain.handle('kernel:pick-file', async () => {
+    const workspace = readState().workspace
+    const parent = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+    const properties: Array<'openFile'> = ['openFile']
+    const options = {
+      title: '附加文件',
+      defaultPath: workspace ?? undefined,
+      properties
+    }
+    const result = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options)
+    const picked = result.filePaths[0]
+    if (result.canceled || !picked) return { path: null as string | null }
+    if (!workspace) return { path: picked }
+    const relative = path.relative(workspace, picked)
+    if (relative && !relative.startsWith('..') && !path.isAbsolute(relative)) return { path: relative }
+    return { path: picked }
   })
 
   ipcMain.handle('kernel:choose-workspace', async () => {

@@ -124,6 +124,17 @@ export function walkInside(root: string, visit: (full: string, relativePath: str
   return { ok: true }
 }
 
+export function listWorkspaceFiles(root: string, limit = 300): { ok: true; paths: string[] } | { ok: false; message: string } {
+  const paths: string[] = []
+  const walked = walkInside(root, (_full, relativePath) => {
+    paths.push(relativePath.split(path.sep).join('/'))
+    if (paths.length >= limit) return false
+  })
+  if (!walked.ok) return { ok: false, message: walked.error }
+  paths.sort((left, right) => left.localeCompare(right))
+  return { ok: true, paths }
+}
+
 export function globWorkspace(root: string, pattern: string): SearchText {
   if (typeof pattern !== 'string' || pattern.includes('\0') || pattern.trim() === '' || pattern.length > 200) {
     return { ok: false, error: '要匹配的模式是空的。' }

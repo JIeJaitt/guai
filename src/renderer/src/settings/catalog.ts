@@ -13,13 +13,16 @@ import {
   Puzzle,
   ScrollText,
   ShieldAlert,
+  SlidersHorizontal,
   Sparkles,
+  Bot,
   Terminal,
   Users,
   type LucideIcon
 } from 'lucide-react'
 
 export type SettingId =
+  | 'general'
   | 'api'
   | 'proxy'
   | 'codebase'
@@ -30,6 +33,7 @@ export type SettingId =
   | 'import'
   | 'skills'
   | 'subagent'
+  | 'agents'
   | 'sensitive'
   | 'hooks'
   | 'theme'
@@ -68,10 +72,22 @@ const choice = (label: string): { value: string; label: string } => ({ value: la
 
 export const settings: SettingItem[] = [
   {
+    id: 'general',
+    label: '通用设置',
+    icon: SlidersHorizontal,
+    summary: '窗口行为，以及当前使用的接口。',
+    sections: [
+      {
+        title: '窗口',
+        controls: []
+      }
+    ]
+  },
+  {
     id: 'api',
     label: 'API 设置',
     icon: Plug,
-    summary: '配置服务商、模型和凭证。',
+    summary: '语言模型，以及生图、决策、嵌入、重排和重试。',
     sections: [
       {
         title: '基础',
@@ -337,6 +353,18 @@ export const settings: SettingItem[] = [
           },
           { id: 'sub.model', label: '子代理使用的模型', kind: 'text', value: '', placeholder: '留空则跟随主模型' }
         ]
+      }
+    ]
+  },
+  {
+    id: 'agents',
+    label: '本地代理',
+    icon: Bot,
+    summary: '调用本机已安装的 Claude、Codex 或 Cursor。',
+    sections: [
+      {
+        title: '代理',
+        controls: []
       }
     ]
   },

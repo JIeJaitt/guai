@@ -5,7 +5,9 @@ import { appendEvent, readEvents, sessionPath } from './log'
 import { buildSystemPrompt } from './prompt'
 import { readRules } from './rules'
 import { listSkills, readSkillByName } from './skills'
-import { runCommand } from './shell'
+import { resolveProgram } from './agent-program'
+import { localAgentId, planLocalAgentCall } from '../shared/agents'
+import { runArgv, runCommand } from './shell'
 import { readKey, readState, sessionsDir } from './store'
 import { compactByBudget, contextBudget } from '../shared/compact'
 import {
@@ -22,7 +24,7 @@ import { scrubText, scrubValue } from '../shared/scrub'
 type Emit = (event: KernelEvent) => void
 type ToolCall = { id: string; name: string; arguments: string }
 type PendingSend = { postId: string; turnId: string; userTurnId: string; text: string }
-type Held = { kind: 'edit' | 'write' | 'command'; id: string; callId: string }
+type Held = { kind: 'edit' | 'write' | 'command' | 'agent'; id: string; callId: string }
 type Session = { file: string; workspace: string; messages: TaggedMessage[] }
 type SkillRoot = { path: string; source: 'workspace' | 'directory' }
 
@@ -31,6 +33,7 @@ const waiters = new Map<string, (accept: boolean) => void>()
 const edits = new Map<string, { root: string; path: string; oldString: string; newString: string }>()
 const writes = new Map<string, { root: string; path: string; content: string }>()
 const commands = new Map<string, { root: string; command: string; phrases: string[] }>()
+const agentCalls = new Map<string, { root: string; file: string; args: string[]; env?: Record<string, string> }>()
 const queue: PendingSend[] = []
 
 let running = false
@@ -118,6 +121,22 @@ const tools = [
         type: 'object',
         properties: { command: { type: 'string', description: 'The PowerShell command to run.' } },
         required: ['command']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'call_agent',
+      description:
+        'Run one enabled local agent (claude, codex, or cursor) in the workspace and return its output. Nothing starts until the user approves once. The agent must be enabled in settings.',
+      parameters: {
+        type: 'object',
+        properties: {
+          agent: { type: 'string', description: 'claude, codex, or cursor.' },
+          prompt: { type: 'string', description: 'The task to give that agent.' }
+        },
+        required: ['agent', 'prompt']
       }
     }
   },
@@ -507,7 +526,7 @@ function applyToolCalls(input: {
       }
       continue
     }
-    if (call.name === 'propose_edit' || call.name === 'write_file' || call.name === 'run_command') {
+    if (call.name === 'propose_edit' || call.name === 'write_file' || call.name === 'run_command' || call.name === 'call_agent') {
       if (held) {
         outputs.set(call.id, '一次只批准一个动作。这一步没有执行，可以在下一轮再提出。')
         continue
@@ -598,6 +617,50 @@ function applyToolCalls(input: {
       input.note({ type: 'command', turnId: input.turnId, proposalId, command: shown, sensitive: phrase !== null, phrase })
       continue
     }
+    if (call.name === 'call_agent') {
+      const record = argsOf(call)
+      const agent = localAgentId(stringArg(record, 'agent'))
+      const prompt = stringArg(record, 'prompt')
+      if (!agent) {
+        outputs.set(call.id, '没有这个代理。')
+        continue
+      }
+      if (prompt === null) {
+        outputs.set(call.id, '提示词是空的。')
+        continue
+      }
+      const profile = readState().agents.find((item) => item.id === agent)
+      const planned = profile ? planLocalAgentCall(profile, prompt) : { ok: false as const, message: '没有这个代理。' }
+      if (!planned.ok) {
+        outputs.set(call.id, planned.message)
+        continue
+      }
+      const resolved = resolveProgram(planned.file, planned.args)
+      if (!resolved.ok) {
+        outputs.set(call.id, resolved.error)
+        continue
+      }
+      const proposalId = randomUUID()
+      agentCalls.set(proposalId, {
+        root: input.workspace,
+        file: resolved.program.file,
+        args: resolved.program.args,
+        env: resolved.program.env
+      })
+      held = { kind: 'agent', id: proposalId, callId: call.id }
+      const shown = scrubText(planned.display, input.key)
+      input.emit({
+        type: 'command',
+        postId: input.postId,
+        turnId: input.turnId,
+        proposalId,
+        command: shown,
+        sensitive: false,
+        phrase: null
+      })
+      input.note({ type: 'command', turnId: input.turnId, proposalId, command: shown, sensitive: false, phrase: null })
+      continue
+    }
     outputs.set(call.id, '没有这个工具。')
   }
   return { outputs, held }
@@ -613,6 +676,7 @@ async function settleHeld(
   note: (event: SessionEvent) => void
 ): Promise<{ content: string; stopped: boolean }> {
   if (held.kind === 'command') return settleCommand(held, stepTurnId, signal, key, postId, emit, note)
+  if (held.kind === 'agent') return settleAgent(held, stepTurnId, signal, key, postId, emit, note)
   const accept = await waitForDecision(held.id, signal)
   if (signal.aborted) return rejectHeld(held, emit, note)
   if (!accept) {
@@ -683,11 +747,52 @@ async function settleCommand(
   return { content: `exit code: ${ran.exitCode}\n${body.slice(0, 20_000)}`, stopped: false }
 }
 
+async function settleAgent(
+  held: Held,
+  stepTurnId: string,
+  signal: AbortSignal,
+  key: string,
+  postId: string,
+  emit: Emit,
+  note: (event: SessionEvent) => void
+): Promise<{ content: string; stopped: boolean }> {
+  const stored = agentCalls.get(held.id)
+  const accept = await waitForDecision(held.id, signal)
+  if (signal.aborted) return rejectHeld(held, emit, note)
+  agentCalls.delete(held.id)
+  if (!accept || !stored) {
+    const content = stored ? '用户没有批准。代理没有运行。' : '这次调用已经失效。'
+    if (!stored) {
+      emit({ type: 'error', postId, turnId: stepTurnId, message: content })
+      note({ type: 'error', turnId: stepTurnId, message: content })
+    }
+    emit({ type: 'command-resolved', proposalId: held.id, status: 'rejected' })
+    note({ type: 'command-resolved', proposalId: held.id, status: 'rejected' })
+    return { content, stopped: false }
+  }
+  const ran = await runArgv(stored.root, stored.file, stored.args, 60_000, signal, stored.env)
+  if (signal.aborted) return rejectHeld(held, emit, note)
+  if (!ran.ok) {
+    const content = scrubText(ran.error, key)
+    emit({ type: 'error', postId, turnId: stepTurnId, message: content })
+    note({ type: 'error', turnId: stepTurnId, message: content })
+    emit({ type: 'command-resolved', proposalId: held.id, status: 'rejected', output: content })
+    note({ type: 'command-resolved', proposalId: held.id, status: 'rejected', output: content })
+    return { content, stopped: false }
+  }
+  const raw = ran.timedOut ? `代理超时，已停掉。\n${ran.output}` : ran.output
+  const body = scrubText(raw, key)
+  emit({ type: 'command-resolved', proposalId: held.id, status: 'ran', output: clip(body), exitCode: ran.exitCode })
+  note({ type: 'command-resolved', proposalId: held.id, status: 'ran', output: clip(body), exitCode: ran.exitCode })
+  return { content: `exit code: ${ran.exitCode}\n${body.slice(0, 20_000)}`, stopped: false }
+}
+
 function rejectHeld(held: Held, emit: Emit, note: (event: SessionEvent) => void): { content: string; stopped: true } {
   edits.delete(held.id)
   writes.delete(held.id)
   commands.delete(held.id)
-  if (held.kind === 'command') {
+  agentCalls.delete(held.id)
+  if (held.kind === 'command' || held.kind === 'agent') {
     emit({ type: 'command-resolved', proposalId: held.id, status: 'rejected' })
     note({ type: 'command-resolved', proposalId: held.id, status: 'rejected' })
   } else {
@@ -762,32 +867,64 @@ async function complete(input: {
   signal: AbortSignal
   onDelta: (text: string) => void
 }): Promise<{ content: string; toolCalls: ToolCall[]; usage: { promptTokens: number; completionTokens: number } | null }> {
-  const linked = linkSignal(input.signal, 120_000)
-  try {
-    let response = await postChat(input, true, linked.signal)
-    if (response.status === 400 && !input.signal.aborted) {
-      await response.text().catch(() => '')
-      response = await postChat(input, false, linked.signal)
-    }
-    if (!response.ok) {
-      const detail = safeMessage(await response.text(), input.key)
-      const status = response.status === 401 ? '密钥没有通过。' : `接口没有接上（${response.status}）。`
-      throw new Error(detail ? `${status}${detail}` : status)
-    }
-    const contentType = response.headers.get('content-type') ?? ''
-    if (contentType.includes('application/json')) {
-      const payload = await response.json()
-      return { ...readJson(payload, input.onDelta), usage: readUsage(payload) }
-    }
-    if (!response.body) throw new Error('接口没有返回内容。')
-    return readSse(response.body, input.onDelta)
-  } catch (error) {
-    if (input.signal.aborted) throw error
-    if (error instanceof Error && error.name === 'AbortError') throw new Error('接口超时。')
-    throw error
-  } finally {
-    linked.cancel()
+  const policy = readState().retry
+  let emitted = false
+  const onDelta = (text: string) => {
+    emitted = true
+    input.onDelta(text)
   }
+  for (let attempt = 0; attempt <= policy.attempts; attempt++) {
+    const linked = linkSignal(input.signal, 120_000)
+    try {
+      let response = await postChat(input, true, linked.signal)
+      if (response.status === 400 && !input.signal.aborted) {
+        await response.text().catch(() => '')
+        response = await postChat(input, false, linked.signal)
+      }
+      if (!response.ok) {
+        const detail = safeMessage(await response.text(), input.key)
+        const status = response.status === 401 ? '密钥没有通过。' : `接口没有接上（${response.status}）。`
+        throw new Error(detail ? `${status}${detail}` : status)
+      }
+      const contentType = response.headers.get('content-type') ?? ''
+      if (contentType.includes('application/json')) {
+        const payload = await response.json()
+        return { ...readJson(payload, onDelta), usage: readUsage(payload) }
+      }
+      if (!response.body) throw new Error('接口没有返回内容。')
+      return await readSse(response.body, onDelta)
+    } catch (error) {
+      if (input.signal.aborted) throw error
+      const failure = error instanceof Error && error.name === 'AbortError' ? new Error('接口超时。') : error
+      const again = attempt < policy.attempts && !emitted && canRetryRequest(failure)
+      if (!again) throw failure
+      await waitForRetry(policy.seconds * 1000, input.signal)
+    } finally {
+      linked.cancel()
+    }
+  }
+  throw new Error('接口没有接上。')
+}
+
+function canRetryRequest(error: unknown): boolean {
+  if (!(error instanceof Error)) return true
+  if (error.message.startsWith('密钥没有通过')) return false
+  return !/接口没有接上（4\d\d）/.test(error.message)
+}
+
+function waitForRetry(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }))
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
 }
 
 function postChat(

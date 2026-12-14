@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { HistoryPost } from '../main/history'
-import type { DiffResult, KernelEvent, KernelResult, KernelState, SkillSummary } from '../shared/kernel'
+import type { ApiDraft, ApiKind } from '../shared/apis'
+import type { LocalAgentProfile } from '../shared/agents'
+import type { DiffResult, FileListResult, KernelEvent, KernelResult, KernelState, PullResult, SkillSummary, TerminalResult } from '../shared/kernel'
 import type { SessionSnapshot } from '../shared/session'
 import type { WindowCommand } from '../shared/window'
 
@@ -14,12 +16,22 @@ const guai = {
     ipcRenderer.invoke('kernel:save-sensitive', text),
   saveSkillDir: (dir: string): Promise<{ ok: true; state: KernelState } | { ok: false; message: string }> =>
     ipcRenderer.invoke('kernel:save-skill-dir', dir),
+  saveAgents: (agents: LocalAgentProfile[]): Promise<{ ok: true; state: KernelState } | { ok: false; message: string }> =>
+    ipcRenderer.invoke('kernel:save-agents', agents),
   skills: (): Promise<SkillSummary[]> => ipcRenderer.invoke('kernel:skills'),
   diff: (folder?: string): Promise<DiffResult> => ipcRenderer.invoke('kernel:diff', folder),
+  files: (): Promise<FileListResult> => ipcRenderer.invoke('kernel:files'),
+  pulls: (): Promise<PullResult> => ipcRenderer.invoke('kernel:pulls'),
+  runTerminal: (input: { command: string; confirm?: boolean }): Promise<TerminalResult> => ipcRenderer.invoke('kernel:terminal', input),
   stop: (): Promise<{ ok: true }> => ipcRenderer.invoke('kernel:stop'),
   saveApi: (input: { baseUrl: string; model: string; key?: string }): Promise<{ ok: true; state: KernelState } | { ok: false; message: string }> =>
     ipcRenderer.invoke('kernel:save-api', input),
+  saveApis: (input: { kind: ApiKind; profiles: ApiDraft[] }): Promise<{ ok: true; state: KernelState } | { ok: false; message: string }> =>
+    ipcRenderer.invoke('kernel:save-apis', input),
+  saveRetry: (input: { attempts: number; seconds: number }): Promise<{ ok: true; state: KernelState } | { ok: false; message: string }> =>
+    ipcRenderer.invoke('kernel:save-retry', input),
   chooseWorkspace: (): Promise<{ path: string | null; message?: string }> => ipcRenderer.invoke('kernel:choose-workspace'),
+  pickFile: (): Promise<{ path: string | null }> => ipcRenderer.invoke('kernel:pick-file'),
   send: (input: { postId: string; turnId: string; userTurnId?: string; text: string }): Promise<KernelResult> =>
     ipcRenderer.invoke('kernel:send', input),
   decide: (input: { proposalId: string; accept: boolean }): Promise<KernelResult> => ipcRenderer.invoke('kernel:decide', input),

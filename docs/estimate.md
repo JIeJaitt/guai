@@ -1,10 +1,10 @@
 # Development estimate
 
-Repo copy of the estimate section in the `guai-plan` canvas. The canvas is the interactive view. This page is the copy that stays with the repository.
+Repository copy of the 2026-12-11 estimate. The `guai-plan` canvas is an earlier interactive view of the same numbers.
 
 Snapshot date: 2026-12-11. The count assumed one person, the existing window, and an OpenAI-compatible model, against phases P1 through P6 in [plan.md](plan.md). The numbers are an engineering estimate. They are not published hours from a similar repository.
 
-On that date the kernel was not connected: four commits, all on 2026-11-27, about 1,700 non-empty TypeScript lines under `src`, a preload that only exposed the shell name, a fixed reply, 18 settings pages held in memory, and sample data on the calendar, the timeline, the change list, and the popular-article rail. The [2026-12-14 build](README.md) has since landed the minimum loop, so the person-days below are not the remaining backlog.
+On that date the kernel was not connected: four commits, all on 2026-11-27, about 1,700 non-empty TypeScript lines under `src`, a preload that only exposed the shell name, a fixed reply, 18 settings pages held in memory, and sample data on the calendar, the timeline, the change list, and the popular-article rail. Later on 2026-12-14 the work counted in P1 through P6 landed. These person-days are not the remaining backlog. What is left starts at plan mode in [plan.md](plan.md).
 
 The finish line of the snapshot is P4: read, edit, and run in a real directory, and ask before a write. P5 and P6 are what make the next day usable. MCP, subagents, an embedding index, packaging, and other platforms are outside the table. Matching Cherry Studio v2.2.8 is outside the table.
 

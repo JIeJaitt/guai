@@ -27,6 +27,12 @@ Approval is not a sandbox. A command the user accepts can do anything that user 
 
 Commands run as `powershell.exe -NoProfile -NonInteractive -Command`. Output is capped, and a command is stopped after 60 seconds. The right-hand list titled 本次改动 is `git diff --numstat` for the open folder. If git fails, that list shows a short error instead of sample files.
 
+## Local agents
+
+Settings has a 本地代理 page. It stores an enabled flag, a command, extra arguments, and a model for Claude Code (`claude`), Codex (`codex`), and Cursor Agent (`cursor-agent`). An empty command uses that default name. The page does not store a secret.
+
+`call_agent` asks once, then starts that program with an argument array. The working directory is the workspace. Output is capped, and the process is stopped after 60 seconds. The launch uses each program's one-shot form: Claude `--print` with `--permission-prompts none`, Codex `exec`, and Cursor `--print` with `--trust`. User arguments come next, then `--model` when a model is set, then the prompt as one argument after `--`. A `.cmd` or `.ps1` is not run through `cmd.exe`. Cursor's Windows installer is resolved to its `node.exe` and `index.js`. The existing 子代理 page stays a label.
+
 The API key is scrubbed before a session event or tool result is written to disk.
 
 ## History
@@ -39,9 +45,13 @@ When the transcript would pass a fixed character budget (24,000 characters, minu
 
 The header shows token usage for the open session when the API returns usage. If a stream does not include usage, the count is an approximate character total and is labeled as an estimate.
 
+## Next
+
+Ask, Plan, Debug, and Multitask, specified together in [features/ask-plan-debug-multitask.md](features/ask-plan-debug-multitask.md) ([中文](features/ask-plan-debug-multitask.zh.md)). They are not in this build. The composer menu only prepends an instruction, and Multitask is still disabled.
+
 ## Not in this stage
 
-Proxy, custom headers, theme, embeddings, plan mode, a real sandbox, MCP, hooks, subagents, and a local port are settings-screen labels only. Approval is not a sandbox.
+Proxy, custom headers, theme, embeddings, a real sandbox, MCP, hooks, subagents, and a local port are settings-screen labels only. Approval is not a sandbox. The 子代理 page is one of those labels. `call_agent` is the local Claude, Codex, and Cursor launch, described above.
 
 ## Run
 
@@ -57,14 +67,15 @@ Unit tests bundle with esbuild because Node cannot import the extensionless Type
 ```bash
 npx tsc --noEmit -p tsconfig.node.json
 npx tsc --noEmit -p tsconfig.web.json
-npx esbuild src/main/files.test.ts src/main/shell.test.ts src/main/session.test.ts src/main/context.test.ts src/main/history.test.ts --bundle --platform=node --format=cjs --outdir=out/tests
-node --test out/tests/files.test.js out/tests/shell.test.js out/tests/session.test.js out/tests/context.test.js out/tests/history.test.js
+npx esbuild src/main/files.test.ts src/main/shell.test.ts src/main/session.test.ts src/main/context.test.ts src/main/history.test.ts src/main/agents.test.ts --bundle --platform=node --format=cjs --outdir=out/tests
+node --test out/tests/files.test.js out/tests/shell.test.js out/tests/session.test.js out/tests/context.test.js out/tests/history.test.js out/tests/agents.test.js
 ```
 
 ## Planning notes
 
 One canvas beside the chat has three sections: the plan, the estimate, and the first step. The repository copies are:
 
-- [plan.md](plan.md), phases P0–P6, the kernel shape, and the permission defaults.
+- [plan.md](plan.md), phases P0–P6 as built.
+- [features/agent.md](features/agent.md) and [features/agent.zh.md](features/agent.zh.md), what a feature document in that directory records. Each spec is an English file and a Chinese file. The first pair is [features/ask-plan-debug-multitask.md](features/ask-plan-debug-multitask.md) and [features/ask-plan-debug-multitask.zh.md](features/ask-plan-debug-multitask.zh.md).
 - [estimate.md](estimate.md), the 2026-12-11 person-day snapshot. It counted a kernel that was not connected yet.
 - [first-step.md](first-step.md), why the first demonstration is one approved edit in a real folder.
